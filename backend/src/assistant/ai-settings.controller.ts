@@ -5,6 +5,7 @@ import { CurrentUser } from '../auth/current-user.decorator.js';
 import type {
   AiSettingsInput,
   AiSettingsResponse,
+  AiSettingsTestInput,
   AiSettingsTestResponse,
   AiStatusResponse,
 } from './ai-settings.service.js';
@@ -43,7 +44,7 @@ export class AiSettingsController {
   @HttpCode(HttpStatus.OK)
   test(
     @CurrentUser() user: AuthenticatedUser,
-    @Body() body: AiSettingsInput | undefined,
+    @Body() body: AiSettingsTestInput | undefined,
   ): Promise<AiSettingsTestResponse> {
     return this.settings.test(user.id, body);
   }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, SubmitEvent } from 'react'
-import type { AiMode, ChatMessage } from '../../api/types'
+import type { AiMode, ChatEngine, ChatMessage } from '../../api/types'
 import { ChatIcon, CheckIcon, CloseIcon, SendIcon, SparkIcon } from '../../components/icons'
 import { Button, IconButton } from '../../components/ui/Button'
 import { Spinner } from '../../components/ui/Spinner'
@@ -8,8 +8,9 @@ import { ErrorState, LoadingState } from '../../components/ui/States'
 import { cn } from '../../lib/cn'
 import { formatRelative, initials } from '../../lib/format'
 import { useAuthStore } from '../../store/auth'
-import { useChatStore } from '../../store/chat'
+import { effectiveEngine, useChatStore } from '../../store/chat'
 import { useDiagramStore } from '../../store/diagram'
+import { EndpointSuggestions } from './EndpointSuggestions'
 
 /** El mismo tope que aplica el servidor (assistant.service.ts). */
 const QUESTION_MAX_LENGTH = 4_000
@@ -18,6 +19,7 @@ const EXAMPLES = [
   '¿Qué le falta a este diagrama para poder generar el backend?',
   '¿Qué relación debería haber entre estas dos entidades?',
   '¿Cumple el diseño con los requisitos del proyecto?',
+  'Recomiéndame endpoints para el backend de este diagrama',
 ]
 
 /** CU15 — Cómo se llama cada modo de la IA, y qué significa para el equipo. */
@@ -30,6 +32,10 @@ const MODES: Record<AiMode, { label: string; hint: string }> = {
   EXECUTE: {
     label: 'Aplica cambios',
     hint: 'Aplica al momento lo que se le pida, en nombre de quien lo pidió.',
+  },
+  DEVELOP: {
+    label: 'Desarrollador',
+    hint: 'Actúa como desarrollador senior: revisa el diseño, propone cambios y sugiere endpoints por su cuenta.',
   },
 }
 
@@ -52,6 +58,7 @@ export function TeamChatPanel({ onClose }: { onClose: () => void }) {
   const loadStatus = useChatStore((state) => state.loadStatus)
   const loadError = useChatStore((state) => state.loadError)
   const ai = useChatStore((state) => state.ai)
+  const engine = useChatStore(effectiveEngine)
   const answering = useChatStore((state) => state.answering)
   const reload = useChatStore((state) => state.reload)
   const ask = useChatStore((state) => state.ask)
@@ -88,7 +95,9 @@ export function TeamChatPanel({ onClose }: { onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastId, loadStatus])
 
-  const unavailable = ai !== null && !ai.available
+  // Con el modelo local basta con que esté configurado: si no contesta,
+  // responde la nube.
+  const unavailable = ai !== null && (engine === 'LOCAL' ? !ai.local?.available : !ai.available)
 
   async function submit(event?: SubmitEvent<HTMLFormElement>) {
     event?.preventDefault()
@@ -126,13 +135,17 @@ export function TeamChatPanel({ onClose }: { onClose: () => void }) {
           <h2 className="truncate text-[13px] font-semibold text-ink-900">Chat del equipo</h2>
           {ai && (
             <span
-              title={ai.available ? `Responde ${ai.model}` : (ai.reason ?? undefined)}
+              title={
+                unavailable
+                  ? (ai.reason ?? undefined)
+                  : `Responde ${engine === 'LOCAL' ? (ai.local?.model ?? 'el modelo local') : ai.model}`
+              }
               className={cn(
                 'shrink-0 rounded-[3px] px-1.5 py-0.5 text-[11px] font-medium',
-                ai.available ? 'bg-success-100 text-success-700' : 'bg-ink-100 text-ink-500',
+                !unavailable ? 'bg-success-100 text-success-700' : 'bg-ink-100 text-ink-500',
               )}
             >
-              {ai.available ? 'IA disponible' : 'IA no disponible'}
+              {!unavailable ? 'IA disponible' : 'IA no disponible'}
             </span>
           )}
         </div>
@@ -142,6 +155,7 @@ export function TeamChatPanel({ onClose }: { onClose: () => void }) {
       </header>
 
       <ModeBar />
+      <EngineBar />
 
 
       <div ref={listRef} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 py-3">
@@ -236,6 +250,73 @@ function EmptyChat({ onPick }: { onPick: (text: string) => void }) {
           </li>
         ))}
       </ul>
+    </div>
+  )
+}
+
+/**
+ * Qué IA contesta: la de la nube o el modelo propio (Kaggle). Lo elige cada
+ * uno, en cualquier momento y sin permisos; el resto del equipo ve en cada
+ * respuesta cuál la dio. La URL del modelo local la pone un administrador.
+ */
+const ENGINES: Record<ChatEngine, { label: string; hint: string }> = {
+  CLOUD: { label: 'Nube', hint: 'Te responde el modelo en la nube.' },
+  LOCAL: {
+    label: 'Modelo local',
+    hint: 'Te responde el modelo propio. Si no contesta, responde la nube y lo avisa.',
+  },
+}
+
+function EngineBar() {
+  const ai = useChatStore((state) => state.ai)
+  const chosen = useChatStore((state) => state.engine)
+  const engine = useChatStore(effectiveEngine)
+  const setEngine = useChatStore((state) => state.setEngine)
+
+  if (ai === null) return null
+  const localReady = ai.local?.available ?? false
+
+  return (
+    <div className="shrink-0 border-b border-ink-200 bg-ink-50 px-3 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11.5px] font-semibold text-ink-600">Te responde</span>
+        <div role="radiogroup" aria-label="Qué IA te responde" className="flex rounded-[3px] border border-ink-200 bg-white p-0.5">
+          {(Object.keys(ENGINES) as ChatEngine[]).map((option) => {
+            const disabled = option === 'LOCAL' && !localReady
+            const active = engine === option
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={disabled}
+                title={
+                  disabled
+                    ? 'El modelo local no está configurado: un administrador tiene que pegar su URL.'
+                    : option === 'LOCAL'
+                      ? (ai.local?.model ?? undefined)
+                      : ai.model
+                }
+                onClick={() => setEngine(option)}
+                className={cn(
+                  'rounded-[2px] px-2 py-0.5 text-[12px] font-medium transition-colors',
+                  active ? 'bg-signal-600 text-white' : 'text-ink-700 hover:bg-ink-100',
+                  disabled && 'cursor-not-allowed text-ink-300 hover:bg-transparent',
+                )}
+              >
+                {ENGINES[option].label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      <p className="mt-0.5 text-[11.5px] leading-snug text-ink-500">
+        {chosen === 'LOCAL' && !localReady
+          ? 'El modelo local no está configurado ahora; te responde la nube.'
+          : ENGINES[engine].hint}{' '}
+        Cada uno elige la suya.
+      </p>
     </div>
   )
 }
@@ -479,6 +560,10 @@ function MessageItem({
   const fromAi = message.author === null
   const failed = message.error_message !== null
   const who = fromAi ? 'IA' : mine ? 'Usted' : message.author!.full_name
+  // Qué IA contestó, para que todo el equipo lo vea.
+  const localModel = useChatStore((state) => state.ai?.local?.model ?? null)
+  const answeredBy =
+    !fromAi || failed || !message.model ? null : localModel !== null && message.model === localModel ? 'local' : 'nube'
 
   return (
     <li className="flex gap-2">
@@ -501,6 +586,17 @@ function MessageItem({
           <span className="font-semibold text-ink-800" title={fromAi && message.model ? message.model : undefined}>
             {who}
           </span>
+          {answeredBy && (
+            <span
+              title={message.model ?? undefined}
+              className={cn(
+                'rounded-[2px] px-1 text-[10.5px] font-medium',
+                answeredBy === 'local' ? 'bg-signal-100 text-signal-700' : 'bg-ink-100 text-ink-600',
+              )}
+            >
+              {answeredBy === 'local' ? 'modelo local' : 'nube'}
+            </span>
+          )}
           {!fromAi && message.diagram_name && <span>en «{message.diagram_name}»</span>}
           {fromAi && repliesTo && <span>responde a {repliesTo}</span>}
           <time dateTime={message.created_at} title={new Date(message.created_at).toLocaleString('es')}>
@@ -522,6 +618,8 @@ function MessageItem({
         </div>
 
         {fromAi && message.action_status !== 'NONE' && <ProposalCard message={message} />}
+
+        {fromAi && <EndpointSuggestions message={message} />}
 
         {waiting && (
           <p className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-ink-500">

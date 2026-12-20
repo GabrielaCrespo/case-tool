@@ -50,6 +50,7 @@ export function GenerateBackendDialog({ open, onClose }: { open: boolean; onClos
   const [loading, setLoading] = useState(false)
   const [starting, setStarting] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [downloadingPostman, setDownloadingPostman] = useState(false)
 
   // Al abrir: qué dice el validador y si ya hay un backend generado de antes.
   useEffect(() => {
@@ -133,6 +134,31 @@ export function GenerateBackendDialog({ open, onClose }: { open: boolean; onClos
     }
   }
 
+  /** La colección de Postman: el CRUD y los endpoints aceptados en el chat. */
+  async function downloadPostman() {
+    if (!diagram || downloadingPostman) return
+
+    setDownloadingPostman(true)
+    try {
+      const { blob, fileName } = await backendApi.postman(diagram.id)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+
+      link.href = url
+      link.download = fileName ?? 'postman_collection.json'
+      link.click()
+      URL.revokeObjectURL(url)
+
+      toast.success('Colección de Postman descargada. Impórtela en Postman con «Import».')
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : 'No se pudo descargar la colección de Postman.',
+      )
+    } finally {
+      setDownloadingPostman(false)
+    }
+  }
+
   const running = isRunning(job)
   const blocked = validation !== null && !validation.ready_for_generation
   const errors = (validation?.issues ?? []).filter((issue) => issue.severity === 'error')
@@ -148,6 +174,16 @@ export function GenerateBackendDialog({ open, onClose }: { open: boolean; onClos
           <Button variant="secondary" onClick={onClose}>
             Cerrar
           </Button>
+          {job?.status === 'SUCCESS' && (
+            <Button
+              variant="secondary"
+              icon={<DownloadIcon className="size-4" />}
+              loading={downloadingPostman}
+              onClick={() => void downloadPostman()}
+            >
+              Colección Postman
+            </Button>
+          )}
           {job?.status === 'SUCCESS' && (
             <Button
               variant="primary"
@@ -268,6 +304,15 @@ function Success({
         <p className="text-[12.5px] leading-relaxed text-ink-500">
           Paquete <code className="font-mono text-[12px] text-ink-700">{summary.base_package}</code>
           . El proyecto compila: se ha comprobado ejecutando Maven sobre él.
+        </p>
+      )}
+
+      {summary && (
+        <p className="text-[12.5px] leading-relaxed text-ink-500">
+          {summary.custom_endpoints
+            ? `Incluye ${summary.custom_endpoints} endpoint(s) aceptado(s) en el chat con la IA, además del CRUD de cada entidad. `
+            : 'Sólo el CRUD de cada entidad: en el chat todavía no se aceptó ningún endpoint sugerido por la IA. '}
+          La colección de Postman trae todos, listos para probar.
         </p>
       )}
 

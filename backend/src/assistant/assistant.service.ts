@@ -18,13 +18,17 @@ import type { FullDiagramResponse } from '../diagrams/diagrams.service.js';
 import { DiagramsService } from '../diagrams/diagrams.service.js';
 import { db } from '../prisma/db.js';
 import type { AiMode } from '../projects/projects.service.js';
-import { connectionOf } from './ai-settings.service.js';
+import { connectionOf, localConnectionOf } from './ai-settings.service.js';
 import { AiSettingsService } from './ai-settings.service.js';
 import type { ChatContext, ContextMessage } from './assistant-context.js';
 import { addressAsker, buildChatContext, readReply, RECENT_MESSAGES } from './assistant-context.js';
 import { ChatLlmClient } from './chat-llm-client.js';
 import { ProjectQueue } from './project-queue.js';
+import type { EndpointDecision, StoredEndpoint } from './endpoint-proposals.js';
+import { endpointKey, endpointLine, endpointsFrom, resolveEndpoint, storedEndpoint } from './endpoint-proposals.js';
+import { endpointsOfDiagram } from './endpoint-store.js';
 import type { StoredProposal } from './proposal.js';
+import { followRenames } from './follow-renames.js';
 import { actionsFrom, lockConflicts, readStoredProposal } from './proposal.js';
 
 /**
@@ -99,7 +103,16 @@ export interface ChatMessageResponse {
 export interface ChatQuestionInput {
   content?: unknown;
   diagram_id?: unknown;
+  /** Qué IA contesta: la de la nube (por defecto) o el modelo propio. */
+  engine?: unknown;
 }
+
+/** Qué IA contesta una pregunta. Lo elige cada uno al preguntar. */
+export type ChatEngine = 'CLOUD' | 'LOCAL';
+
+/** Lo que se añade a la respuesta cuando el modelo propio no contestó. */
+export const LOCAL_FALLBACK_NOTE =
+  '(El modelo local no respondió, así que esta respuesta la dio el modelo en la nube.)';
 
 export interface ChatHistoryQuery {
   limit?: unknown;
@@ -136,6 +149,17 @@ interface ActionOutcome {
 
 const NO_ACTIONS: ActionOutcome = { status: 'NONE', proposal: null, result: null, resolvedBy: null };
 
+/** Lo que se le dice al modelo cuando su propuesta no encaja con el diagrama. */
+function fixProposalInstruction(problem: string | null): string {
+  return [
+    `Tus acciones no se pueden aplicar al diagrama: ${problem ?? 'no son válidas.'}`,
+    'Las acciones se aplican en orden, una detrás de otra: después de renombrar una clase, usa su nombre nuevo; ' +
+      'no crees relaciones que ya existen ni borres relaciones que no existen.',
+    'Devuelve otra vez el objeto JSON completo con las acciones corregidas. Si no puedes corregirlas, deja ' +
+      '"actions" vacío y explica en "reply" qué cambios haría falta hacer a mano. No digas que aplicaste nada.',
+  ].join('\n');
+}
+
 /** La propuesta como valor JSON para la columna JSONB. */
 function toJson(proposal: StoredProposal): JsonValue {
   return JSON.parse(JSON.stringify(proposal)) as JsonValue;
@@ -150,12 +174,22 @@ const STATUS_NOTES: Record<ChatActionStatus, string> = {
   FAILED: ' (cambios que no se pudieron aplicar)',
 };
 
+/** Qué endpoints sugirió la IA en un mensaje anterior y qué se decidió. */
+function endpointNote(proposedActions: unknown): string {
+  const endpoints = readStoredProposal(proposedActions)?.endpoints ?? [];
+  return endpoints.length === 0
+    ? ''
+    : ` (endpoints sugeridos: ${endpoints.map((endpoint) => endpointLine(endpoint)).join('; ')})`;
+}
+
 @Injectable()
 export class AssistantService {
   private readonly logger = new Logger(AssistantService.name);
   private readonly queue = new ProjectQueue(MAX_PENDING_PER_PROJECT);
   /** CU15 — Propuestas que se están aplicando, para no aplicar dos veces. */
   private readonly applying = new Set<string>();
+  /** Decisiones sobre endpoints en curso, por mensaje, para hacerlas de una en una. */
+  private readonly deciding = new Map<string, Promise<ChatMessageResponse>>();
 
   constructor(
     private readonly settings: AiSettingsService,
@@ -191,14 +225,20 @@ export class AssistantService {
    */
   async ask(userId: string, projectId: string, input: ChatQuestionInput): Promise<ChatMessageResponse> {
     const content = this.readQuestion(input?.content);
+    const engine = this.readEngine(input?.engine);
     await this.assertProjectAccess(userId, projectId);
     const diagramId = await this.readDiagram(userId, projectId, input?.diagram_id);
 
     // Si nadie le va a contestar, la pregunta no se guarda: quedaría en el
-    // chat esperando una respuesta que no va a llegar.
+    // chat esperando una respuesta que no va a llegar. Con el modelo local
+    // basta con que esté configurado: si no contesta, responde la nube.
     const status = await this.settings.status();
-    if (!status.available) {
-      throw new ServiceUnavailableException(status.reason ?? 'El asistente de IA no está disponible.');
+    if (engine === 'LOCAL' ? !status.local.available : !status.available) {
+      throw new ServiceUnavailableException(
+        engine === 'LOCAL'
+          ? 'El modelo local no está configurado. Un administrador tiene que pegar su URL en la configuración de IA.'
+          : (status.reason ?? 'El asistente de IA no está disponible.'),
+      );
     }
     if (!this.queue.hasRoom(projectId)) {
       throw new HttpException(
@@ -221,7 +261,7 @@ export class AssistantService {
 
     this.queue.enqueue(
       projectId,
-      () => this.answer(question.id),
+      () => this.answer(question.id, engine),
       (error) => this.logger.error(`No se pudo responder a la pregunta ${question.id}`, error),
     );
 
@@ -233,7 +273,7 @@ export class AssistantService {
    * con un mensaje de la IA que dice por qué, para que quien preguntó —y el
    * resto del equipo— no se quede esperando.
    */
-  private async answer(questionId: string): Promise<void> {
+  private async answer(questionId: string, engine: ChatEngine = 'CLOUD'): Promise<void> {
     const question = (await this.messages().first({ id: questionId })) as MessageRow | null;
     if (!question) {
       return;
@@ -241,23 +281,43 @@ export class AssistantService {
 
     this.publishStatus(question, 'thinking');
     try {
-      await this.reply(question);
+      await this.reply(question, engine);
     } finally {
       this.publishStatus(question, 'idle');
     }
   }
 
-  private async reply(question: MessageRow): Promise<void> {
+  private async reply(question: MessageRow, engine: ChatEngine = 'CLOUD'): Promise<void> {
     try {
       const settings = await this.settings.current();
       const status = await this.settings.status();
-      if (!status.available) {
+      const local = engine === 'LOCAL' && status.local.available ? localConnectionOf(settings) : null;
+      if (local === null && !status.available) {
         throw new ServiceUnavailableException(status.reason ?? 'El asistente de IA no está disponible.');
       }
 
       const { context, current, mode } = await this.buildContext(question, settings.contextBudget);
-      const completion = await this.llm.completeJson(connectionOf(settings), context.messages);
-      const reply = readReply(completion.value);
+
+      // El modelo propio vive en un notebook de Kaggle detrás de ngrok: puede
+      // haberse apagado o cambiado de dirección. Si falla, contesta la nube
+      // —si está disponible— y se dice en la respuesta.
+      let connection = local ?? connectionOf(settings);
+      let fellBack = false;
+      let completion;
+      try {
+        completion = await this.llm.completeJson(connection, context.messages);
+      } catch (error) {
+        if (local === null || !status.available) {
+          throw error;
+        }
+        this.logger.warn(
+          `El modelo local no respondió; contesta la nube: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        connection = connectionOf(settings);
+        fellBack = true;
+        completion = await this.llm.completeJson(connection, context.messages);
+      }
+      let reply = readReply(completion.value);
 
       if (reply === null) {
         throw new HttpException(
@@ -268,10 +328,48 @@ export class AssistantService {
 
       // CU15 — Lo que haya propuesto la IA no se toma de su palabra: si el
       // modo no lo admite o no hay diagrama, se ignora; si no, se valida.
-      const outcome =
+      let outcome =
         mode !== 'ANSWER' && current !== null && question.authorId !== null
           ? await this.handleActions(completion.value, current, mode, question.authorId)
           : NO_ACTIONS;
+
+      // Una propuesta que no encaja con el diagrama tiene una oportunidad de
+      // corregirse: se le dice al modelo qué falló y se valida lo que devuelva.
+      if (outcome.status === 'FAILED' && current !== null && question.authorId !== null) {
+        const retry = await this.llm
+          .completeJson(connection, [
+            ...context.messages,
+            { role: 'assistant', content: JSON.stringify(completion.value) },
+            { role: 'user', content: fixProposalInstruction(outcome.result) },
+          ])
+          .catch(() => null);
+        const retryReply = retry === null ? null : readReply(retry.value);
+
+        if (retry !== null && retryReply !== null) {
+          const second = await this.handleActions(retry.value, current, mode, question.authorId);
+          if (second.status !== 'FAILED') {
+            completion = retry;
+            reply = retryReply;
+            outcome = second;
+          }
+        }
+      }
+
+      // Que el texto no diga «he aplicado» cuando no se aplicó nada.
+      if (outcome.status === 'FAILED') {
+        reply = `${reply}\n\nAtención: estos cambios no se pudieron aplicar al diagrama; el motivo aparece debajo.`;
+      }
+      if (fellBack) {
+        reply = `${reply}\n\n${LOCAL_FALLBACK_NOTE}`;
+      }
+
+      // Endpoints para el backend: no cambian el diagrama, así que se admiten
+      // en cualquier modo, pero sólo si hay un diagrama al que pertenezcan.
+      const endpoints = current === null ? [] : await this.suggestedEndpoints(completion.value, current);
+      const proposal: StoredProposal | null =
+        endpoints.length === 0
+          ? outcome.proposal
+          : { ...(outcome.proposal ?? { actions: [], summary: [] }), endpoints };
 
       const saved = await db.orm.public.ChatMessages.create({
         projectId: question.projectId,
@@ -281,7 +379,7 @@ export class AssistantService {
         // En el chat del grupo cada respuesta tiene un destinatario.
         content: addressAsker(reply, question.author?.fullName ?? null),
         model: completion.model.slice(0, MODEL_MAX_LENGTH) as Varchar<typeof MODEL_MAX_LENGTH>,
-        proposedActions: outcome.proposal === null ? null : toJson(outcome.proposal),
+        proposedActions: proposal === null ? null : toJson(proposal),
         actionStatus: outcome.status,
         actionResult: outcome.result,
         resolvedBy: outcome.resolvedBy,
@@ -322,7 +420,13 @@ export class AssistantService {
     mode: AiMode,
     askerId: string,
   ): Promise<ActionOutcome> {
-    const { actions, problems } = actionsFrom(value);
+    const parsed = actionsFrom(value);
+    const problems = parsed.problems;
+    // Si renombra una clase y después la sigue llamando por el nombre viejo.
+    const actions = followRenames(
+      parsed.actions,
+      current.classes.map((umlClass) => umlClass.name),
+    );
 
     if (actions.length === 0 && problems.length === 0) {
       return NO_ACTIONS;
@@ -349,7 +453,8 @@ export class AssistantService {
     const proposal: StoredProposal = { actions, summary: plan.steps.map((step) => step.description) };
     const notes = plan.warnings.length > 0 ? plan.warnings.join(' ') : null;
 
-    if (mode === 'PROPOSE') {
+    // En modo desarrollador la IA también propone: una persona decide si se aplica.
+    if (mode === 'PROPOSE' || mode === 'DEVELOP') {
       return { status: 'PROPOSED', proposal, result: notes, resolvedBy: null };
     }
 
@@ -375,6 +480,107 @@ export class AssistantService {
         resolvedBy: null,
       };
     }
+  }
+
+  /**
+   * Los endpoints que sugirió la IA, comprobados contra el diagrama. Los que
+   * no encajan —una clase que no existe, un rango sobre un texto— se
+   * descartan en silencio: la respuesta sigue siendo útil sin ellos. Tampoco
+   * se repiten los que ya se sugirieron antes para este diagrama.
+   */
+  private async suggestedEndpoints(value: unknown, current: FullDiagramResponse): Promise<StoredEndpoint[]> {
+    const { suggestions, problems } = endpointsFrom(value);
+    if (problems.length > 0) {
+      this.logger.warn(`Sugerencias de endpoint ilegibles: ${problems.join(' ')}`);
+    }
+    if (suggestions.length === 0) return [];
+
+    const seen = new Set((await endpointsOfDiagram(current.id)).map((endpoint) => endpointKey(endpoint.spec)));
+    const result: StoredEndpoint[] = [];
+
+    for (const suggestion of suggestions) {
+      const resolved = resolveEndpoint(suggestion.spec, current);
+      if (!resolved.ok) {
+        this.logger.warn(`Endpoint descartado: ${resolved.problem}`);
+        continue;
+      }
+      const key = endpointKey(resolved.spec);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(storedEndpoint(resolved, suggestion.purpose));
+    }
+    return result.slice(0, 3);
+  }
+
+  /**
+   * Aceptar o rechazar un endpoint que sugirió la IA. Lo decide cualquiera del
+   * equipo, todos ven quién, y se puede cambiar de opinión mientras no se
+   * genere el backend: manda la última decisión. Los aceptados se generan en
+   * el backend (CU07) y entran en su colección de Postman.
+   */
+  async decideEndpoint(
+    userId: string,
+    messageId: string,
+    endpointId: string,
+    decision: unknown,
+  ): Promise<ChatMessageResponse> {
+    if (decision !== 'ACCEPTED' && decision !== 'REJECTED' && decision !== 'PENDING') {
+      throw new BadRequestException('decision debe ser ACCEPTED, REJECTED o PENDING.');
+    }
+    const message = (await this.messages().first({ id: messageId })) as MessageRow | null;
+    if (!message) {
+      throw new NotFoundException('El mensaje indicado no existe.');
+    }
+    await this.assertProjectAccess(userId, message.projectId);
+
+    // Dos decisiones a la vez sobre el mismo mensaje no se pisan: cada una
+    // espera a la anterior y lee el mensaje ya actualizado.
+    const previous = this.deciding.get(messageId) ?? Promise.resolve();
+    const run = previous
+      .catch(() => undefined)
+      .then(() => this.writeDecision(userId, messageId, endpointId, decision));
+    this.deciding.set(messageId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.deciding.get(messageId) === run) this.deciding.delete(messageId);
+    }
+  }
+
+  private async writeDecision(
+    userId: string,
+    messageId: string,
+    endpointId: string,
+    decision: EndpointDecision,
+  ): Promise<ChatMessageResponse> {
+    const message = (await this.messages().first({ id: messageId })) as MessageRow;
+    const stored = readStoredProposal(message.proposedActions);
+    const endpoint = stored?.endpoints?.find((candidate) => candidate.id === endpointId);
+
+    if (message.authorId !== null || !stored || !endpoint) {
+      throw new NotFoundException('Ese endpoint no está entre los que sugirió la IA en este mensaje.');
+    }
+
+    const user = await db.orm.public.Users.select('id', 'fullName').first({ id: userId });
+    const updated: StoredProposal = {
+      ...stored,
+      endpoints: stored.endpoints!.map((candidate) =>
+        candidate.id !== endpointId
+          ? candidate
+          : {
+              ...candidate,
+              status: decision,
+              decided_by: decision === 'PENDING' ? null : { id: userId, full_name: user?.fullName ?? 'Alguien del equipo' },
+              decided_at: decision === 'PENDING' ? null : new Date().toISOString(),
+            },
+      ),
+    };
+
+    await db.orm.public.ChatMessages.where({ id: messageId }).update({ proposedActions: toJson(updated) });
+
+    const response = await this.findResponse(messageId);
+    this.chatEvents.emit({ kind: 'chat:updated', project_id: response.project_id, payload: response });
+    return response;
   }
 
   /**
@@ -573,7 +779,7 @@ export class AssistantService {
             : null,
         diagramName: message.diagram?.name ?? null,
         // Que el modelo sepa qué pasó con lo que propuso antes.
-        content: `${message.content}${STATUS_NOTES[message.actionStatus]}`,
+        content: `${message.content}${STATUS_NOTES[message.actionStatus]}${endpointNote(message.proposedActions)}`,
       }));
 
     const context = buildChatContext({
@@ -589,6 +795,8 @@ export class AssistantService {
           classNames: diagram.umlClasses.map((umlClass) => umlClass.name),
         })),
       recentMessages: recent,
+      endpoints:
+        current === null ? [] : (await endpointsOfDiagram(current.id)).map((endpoint) => endpointLine(endpoint)),
       question: {
         author: question.author?.fullName ?? 'Alguien del equipo',
         diagramName: current?.name ?? question.diagram?.name ?? null,
@@ -620,6 +828,17 @@ export class AssistantService {
       throw new NotFoundException('El proyecto indicado no existe.');
     }
     await this.diagrams.assertProjectAccess(userId, project);
+  }
+
+  /** Qué IA pidió quien pregunta. Sin indicarlo, la de la nube. */
+  private readEngine(value: unknown): ChatEngine {
+    if (value === undefined || value === null || value === 'CLOUD') {
+      return 'CLOUD';
+    }
+    if (value === 'LOCAL') {
+      return 'LOCAL';
+    }
+    throw new BadRequestException('engine debe ser CLOUD o LOCAL.');
   }
 
   private readQuestion(value: unknown): string {

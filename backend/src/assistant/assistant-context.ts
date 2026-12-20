@@ -4,6 +4,7 @@ import type { FullDiagramResponse } from '../diagrams/diagrams.service.js';
 import { PRIMARY_KEY } from '../diagrams/uml-catalog.js';
 import type { AiMode } from '../projects/projects.service.js';
 import type { ChatLlmMessage } from './chat-llm-client.js';
+import { endpointInstructions } from './endpoint-proposals.js';
 
 /**
  * CU12 — Lo que se le enseña al modelo del chat.
@@ -90,6 +91,11 @@ export interface ChatContextInput {
   otherDiagrams: { name: string; classNames: string[] }[];
   /** Del más antiguo al más reciente; como mucho RECENT_MESSAGES. */
   recentMessages: ContextMessage[];
+  /**
+   * Los endpoints ya sugeridos para el diagrama actual, una línea cada uno
+   * con su estado (endpointLine): para que la IA no los repita.
+   */
+  endpoints?: string[];
   question: { author: string; diagramName: string | null; content: string };
   /** Tokens aproximados que puede ocupar todo (ai_settings.context_budget). */
   contextBudget: number;
@@ -149,7 +155,8 @@ function modeInstructions(mode: AiMode, hasDiagram: boolean): string[] {
   }
 
   return [
-    mode === 'PROPOSE'
+    ...(mode === 'DEVELOP' ? developerInstructions() : []),
+    mode === 'PROPOSE' || mode === 'DEVELOP'
       ? 'Cuando te pidan cambiar el diagrama actual, o cuando tu respuesta sea un cambio concreto en él, ' +
         'además de explicarlo en "reply" escribe esos cambios en "actions": el equipo verá una tarjeta para ' +
         'aplicarlos o descartarlos. Tú no los aplicas: en "reply" preséntalos como una propuesta ' +
@@ -162,6 +169,22 @@ function modeInstructions(mode: AiMode, hasDiagram: boolean): string[] {
       `y nunca crean el atributo «${PRIMARY_KEY.name}». Se escriben así:`,
     '',
     actionCatalogue(),
+  ];
+}
+
+/**
+ * Modo desarrollador: la IA actúa como el desarrollador senior del equipo.
+ * Además de responder, revisa el diseño pensando en el backend que se va a
+ * generar y lo dice por iniciativa propia; los cambios siguen siendo propuestas.
+ */
+function developerInstructions(): string[] {
+  return [
+    'En este proyecto actúas como el desarrollador senior del equipo, no solo como asistente:',
+    '- Revisa el diseño pensando en el backend Spring Boot que se va a generar: claves, unicidad, ' +
+      'obligatoriedad, tipos de dato, cardinalidades y relaciones que faltan o sobran.',
+    '- Si ves un problema de implementación relacionado con la pregunta, menciónalo aunque no te lo pregunten, ' +
+      'explicando la consecuencia concreta (por ejemplo, qué consulta no se podrá hacer o qué dato se duplicará).',
+    '- Guía a quien pregunta como un mentor: explica el porqué de tus recomendaciones en pocas líneas.',
   ];
 }
 
@@ -191,8 +214,11 @@ export function chatInstructions(projectName: string, mode: AiMode = 'ANSWER', h
     '- Escribe texto plano; puedes usar listas con guiones. Sin tablas ni encabezados.',
     '',
     'Formato de salida: un único objeto JSON, sin nada antes ni después:',
-    '{"reply": "tu respuesta", "actions": []}',
+    '{"reply": "tu respuesta", "actions": [], "endpoints": []}',
     ...modeInstructions(mode, hasDiagram),
+    ...(hasDiagram
+      ? endpointInstructions(mode === 'DEVELOP')
+      : ['"endpoints" va siempre vacío: no hay un diagrama abierto para el que sugerirlos.']),
   ].join('\n');
 }
 
@@ -398,6 +424,19 @@ function renderUserMessage(
       ]
         .filter((line) => line !== null)
         .join('\n'),
+    );
+  }
+
+  if (input.currentDiagram !== null) {
+    const endpoints = input.endpoints ?? [];
+    sections.push(
+      [
+        '## Endpoints del backend',
+        'Cada entidad tiene su CRUD en /api/<entidad en plural>.',
+        ...(endpoints.length > 0
+          ? ['Endpoints adicionales ya sugeridos:', ...endpoints.map((line) => `- ${line}`)]
+          : ['Todavía no se ha sugerido ningún endpoint adicional.']),
+      ].join('\n'),
     );
   }
 

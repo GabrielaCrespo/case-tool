@@ -18,8 +18,8 @@ const NAME_MAX_LENGTH = 150;
  * CU15 — Hasta dónde llega la IA del chat en el proyecto: sólo responder,
  * proponer cambios que una persona aplica, o aplicarlos ella misma.
  */
-export type AiMode = 'ANSWER' | 'PROPOSE' | 'EXECUTE';
-const AI_MODES: readonly AiMode[] = ['ANSWER', 'PROPOSE', 'EXECUTE'];
+export type AiMode = 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP';
+const AI_MODES: readonly AiMode[] = ['ANSWER', 'PROPOSE', 'EXECUTE', 'DEVELOP'];
 
 /** Fila de projects tal como la devuelve el ORM (sin relaciones). */
 type ProjectRow = Scalars<Models.public_Projects>;

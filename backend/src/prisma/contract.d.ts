@@ -34,7 +34,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'53d0ba4c84eefa00a8508f9d02782a1a01e2bac9081198cb0d7aeecbf360a8d6'>;
+  StorageHashBase<'c00abc187b2c5f3b622059ef4814cabc0421e3c67d39d6bfc281db06572a7987'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -262,6 +262,8 @@ export type FieldOutputTypes = {
       readonly enabled: CodecTypes['pg/bool@1']['output'];
       readonly contextBudget: CodecTypes['pg/int4@1']['output'];
       readonly maxTokens: CodecTypes['pg/int4@1']['output'];
+      readonly localBaseUrl: Varchar<500> | null;
+      readonly localModel: Varchar<150> | null;
       readonly updatedBy: CodecTypes['pg/uuid@1']['output'] | null;
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
@@ -364,7 +366,7 @@ export type FieldOutputTypes = {
       readonly name: Varchar<150>;
       readonly description: CodecTypes['pg/text@1']['output'] | null;
       readonly ownerId: CodecTypes['pg/uuid@1']['output'];
-      readonly aiMode: 'ANSWER' | 'PROPOSE' | 'EXECUTE';
+      readonly aiMode: 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP';
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     };
@@ -487,6 +489,8 @@ export type FieldInputTypes = {
       readonly enabled: CodecTypes['pg/bool@1']['input'];
       readonly contextBudget: CodecTypes['pg/int4@1']['input'];
       readonly maxTokens: CodecTypes['pg/int4@1']['input'];
+      readonly localBaseUrl: CodecTypes['sql/varchar@1']['input'] | null;
+      readonly localModel: CodecTypes['sql/varchar@1']['input'] | null;
       readonly updatedBy: CodecTypes['pg/uuid@1']['input'] | null;
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['input'];
@@ -589,7 +593,7 @@ export type FieldInputTypes = {
       readonly name: CodecTypes['sql/varchar@1']['input'];
       readonly description: CodecTypes['pg/text@1']['input'] | null;
       readonly ownerId: CodecTypes['pg/uuid@1']['input'];
-      readonly aiMode: 'ANSWER' | 'PROPOSE' | 'EXECUTE';
+      readonly aiMode: 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP';
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['input'];
     };
@@ -710,6 +714,8 @@ export type StorageColumnTypes = {
       readonly created_at: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly enabled: CodecTypes['pg/bool@1']['output'];
       readonly id: CodecTypes['pg/uuid@1']['output'];
+      readonly local_base_url: Varchar<500> | null;
+      readonly local_model: Varchar<150> | null;
       readonly max_tokens: CodecTypes['pg/int4@1']['output'];
       readonly model: Varchar<150>;
       readonly provider: 'GEMINI' | 'OPENAI_COMPATIBLE';
@@ -810,7 +816,7 @@ export type StorageColumnTypes = {
       readonly updated_at: CodecTypes['pg/timestamptz-string@1']['output'];
     };
     readonly projects: {
-      readonly ai_mode: 'ANSWER' | 'PROPOSE' | 'EXECUTE';
+      readonly ai_mode: 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP';
       readonly created_at: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly description: CodecTypes['pg/text@1']['output'] | null;
       readonly id: CodecTypes['pg/uuid@1']['output'];
@@ -935,6 +941,8 @@ export type StorageColumnInputTypes = {
       readonly created_at: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly enabled: CodecTypes['pg/bool@1']['input'];
       readonly id: CodecTypes['pg/uuid@1']['input'];
+      readonly local_base_url: CodecTypes['sql/varchar@1']['input'] | null;
+      readonly local_model: CodecTypes['sql/varchar@1']['input'] | null;
       readonly max_tokens: CodecTypes['pg/int4@1']['input'];
       readonly model: CodecTypes['sql/varchar@1']['input'];
       readonly provider: 'GEMINI' | 'OPENAI_COMPATIBLE';
@@ -1035,7 +1043,7 @@ export type StorageColumnInputTypes = {
       readonly updated_at: CodecTypes['pg/timestamptz-string@1']['input'];
     };
     readonly projects: {
-      readonly ai_mode: 'ANSWER' | 'PROPOSE' | 'EXECUTE';
+      readonly ai_mode: 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP';
       readonly created_at: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly description: CodecTypes['pg/text@1']['input'] | null;
       readonly id: CodecTypes['pg/uuid@1']['input'];
@@ -1183,7 +1191,7 @@ export namespace Models {
     name: Varchar<150>;
     description: CodecTypes['pg/text@1']['output'] | null;
     ownerId: CodecTypes['pg/uuid@1']['output'];
-    aiMode: 'ANSWER' | 'PROPOSE' | 'EXECUTE';
+    aiMode: 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP';
     createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
     updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     chatMessages: public_ChatMessages[];
@@ -1429,6 +1437,8 @@ export namespace Models {
     enabled: CodecTypes['pg/bool@1']['output'];
     contextBudget: CodecTypes['pg/int4@1']['output'];
     maxTokens: CodecTypes['pg/int4@1']['output'];
+    localBaseUrl: Varchar<500> | null;
+    localModel: Varchar<150> | null;
     updatedBy: CodecTypes['pg/uuid@1']['output'] | null;
     createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
     updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
@@ -1684,6 +1694,18 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/int4@1', 8192>;
                   };
+                };
+                readonly local_base_url: {
+                  readonly nativeType: 'character varying';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly length: 500 };
+                };
+                readonly local_model: {
+                  readonly nativeType: 'character varying';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly length: 150 };
                 };
                 readonly updated_by: {
                   readonly nativeType: 'uuid';
@@ -3458,7 +3480,7 @@ type ContractBase = Omit<
             };
             readonly AiMode: {
               readonly kind: 'valueSet';
-              readonly values: readonly ['ANSWER', 'PROPOSE', 'EXECUTE'];
+              readonly values: readonly ['ANSWER', 'PROPOSE', 'EXECUTE', 'DEVELOP'];
             };
             readonly AiProvider: {
               readonly kind: 'valueSet';
@@ -3745,6 +3767,22 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
+              readonly localBaseUrl: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly typeParams: { readonly length: 500 };
+                };
+              };
+              readonly localModel: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'sql/varchar@1';
+                  readonly typeParams: { readonly length: 150 };
+                };
+              };
               readonly updatedBy: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
@@ -3789,6 +3827,8 @@ type ContractBase = Omit<
                 readonly enabled: { readonly column: 'enabled' };
                 readonly contextBudget: { readonly column: 'context_budget' };
                 readonly maxTokens: { readonly column: 'max_tokens' };
+                readonly localBaseUrl: { readonly column: 'local_base_url' };
+                readonly localModel: { readonly column: 'local_model' };
                 readonly updatedBy: { readonly column: 'updated_by' };
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly updatedAt: { readonly column: 'updated_at' };

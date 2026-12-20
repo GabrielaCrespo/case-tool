@@ -99,7 +99,10 @@ export function AiSettingsPage() {
             ) : resource.status === 'error' ? (
               <ErrorState message={resource.message} onRetry={reload} />
             ) : (
-              <SettingsForm key={resource.data.updated_at ?? 'por-defecto'} settings={resource.data} />
+              <>
+                <SettingsForm key={resource.data.updated_at ?? 'por-defecto'} settings={resource.data} />
+                <LocalModelCard settings={resource.data} />
+              </>
             )}
           </div>
         </div>
@@ -281,5 +284,151 @@ function SettingsForm({ settings: initial }: { settings: AiSettings }) {
         </Button>
       </div>
     </form>
+  )
+}
+
+/**
+ * El modelo propio (llama.cpp en un notebook de Kaggle, expuesto con ngrok).
+ * La URL de ngrok cambia cada vez que se reinicia el notebook, así que
+ * cambiarla tiene que ser pegar, probar y guardar: «Probar» lee del servidor
+ * el nombre del modelo, y el /v1 lo añade el servidor si falta.
+ *
+ * No sustituye a la nube: en el chat cada uno elige qué IA le responde, y si
+ * el modelo local no contesta, responde la nube.
+ */
+function LocalModelCard({ settings: initial }: { settings: AiSettings }) {
+  const toast = useToast()
+  const [saved, setSaved] = useState({ url: initial.local_base_url ?? '', model: initial.local_model ?? '' })
+  const [url, setUrl] = useState(saved.url)
+  const [model, setModel] = useState(saved.model)
+  const [testing, setTesting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [test, setTest] = useState<AiSettingsTest | null>(null)
+
+  const changed = url.trim() !== saved.url || model.trim() !== saved.model
+
+  function changeUrl(value: string) {
+    setUrl(value)
+    // Otra URL puede servir otro modelo: se vuelve a leer al probar.
+    setModel('')
+    setTest(null)
+  }
+
+  async function runTest() {
+    setTesting(true)
+    setError(null)
+    try {
+      const result = await assistantApi.testSettings({
+        target: 'LOCAL',
+        local_base_url: url.trim(),
+        local_model: model.trim() || null,
+      })
+      setTest(result)
+      if (result.ok) {
+        setUrl(result.base_url)
+        setModel(result.model)
+      }
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : 'No se pudo probar el modelo local.')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  async function save(clear = false) {
+    setSaving(true)
+    setError(null)
+    try {
+      const result = await assistantApi.updateSettings(
+        clear ? { local_base_url: null } : { local_base_url: url.trim(), local_model: model.trim() || null },
+      )
+      const next = { url: result.local_base_url ?? '', model: result.local_model ?? '' }
+      setSaved(next)
+      setUrl(next.url)
+      setModel(next.model)
+      setTest(null)
+      toast.success(clear ? 'Modelo local quitado del chat.' : 'Modelo local guardado: ya se puede elegir en el chat.')
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : 'No se pudo guardar el modelo local.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="mt-8 border-t border-ink-200 pt-6">
+      <h2 className="text-[15px] font-semibold text-ink-950">Modelo local (Kaggle)</h2>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-ink-600">
+        Un modelo propio servido con llama.cpp desde Kaggle. En el chat, cada persona elige si le responde
+        la nube o este modelo; si este no contesta, responde la nube y lo avisa.
+      </p>
+
+      <div className="mt-4 flex flex-col gap-4">
+        {error && <InlineError message={error} />}
+
+        <TextInput
+          label="URL del servidor"
+          mono
+          value={url}
+          placeholder="https://algo.ngrok-free.dev"
+          hint="Pegue la URL que muestra el notebook de Kaggle. Si le falta /v1, se añade sola."
+          onChange={(event) => changeUrl(event.target.value)}
+        />
+
+        <TextInput
+          label="Modelo"
+          mono
+          value={model}
+          placeholder="Se completa solo al probar"
+          hint="Lo lee del servidor al tocar «Probar»; no hace falta escribirlo."
+          onChange={(event) => {
+            setModel(event.target.value)
+            setTest(null)
+          }}
+        />
+
+        {test && (
+          <div
+            role="status"
+            className={cn(
+              'rounded-[3px] border px-3.5 py-3 text-[13px] leading-relaxed',
+              test.ok
+                ? 'border-success-600/40 bg-success-100/50 text-success-700'
+                : 'border-pending-600/40 bg-pending-100 text-pending-700',
+            )}
+          >
+            <p className="flex items-center gap-1.5 font-semibold">
+              {test.ok && <CheckIcon className="size-4" />}
+              {test.ok ? 'El modelo local responde' : 'El modelo local no responde'}
+              {test.latency_ms !== null && (
+                <span className="font-mono text-[11.5px] font-normal">· {test.latency_ms} ms</span>
+              )}
+            </p>
+            <p className="mt-1">{test.message}</p>
+            {test.ok && changed && <p className="mt-1">Toque «Guardar» para usarlo en el chat.</p>}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-ink-200 pt-4">
+          {saved.url && (
+            <Button onClick={() => void save(true)} loading={saving} disabled={testing}>
+              Quitar
+            </Button>
+          )}
+          <Button onClick={() => void runTest()} loading={testing} disabled={saving || url.trim().length === 0}>
+            Probar
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => void save()}
+            loading={saving}
+            disabled={!changed || testing || url.trim().length === 0}
+          >
+            Guardar
+          </Button>
+        </div>
+      </div>
+    </section>
   )
 }

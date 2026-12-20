@@ -11,9 +11,11 @@ interface ModalProps {
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
+  /** Para contenido ancho, como un diagrama. */
+  wide?: boolean
 }
 
-export function Modal({ open, title, description, onClose, children, footer }: ModalProps) {
+export function Modal({ open, title, description, onClose, children, footer, wide = false }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null)
 
   // Escape cierra, y el foco entra en el diálogo para quien navega con teclado.
@@ -48,7 +50,7 @@ export function Modal({ open, title, description, onClose, children, footer }: M
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 flex max-h-[92vh] w-full max-w-lg flex-col border border-ink-300 bg-white sm:rounded-[3px]"
+        className={`relative z-10 flex max-h-[92vh] w-full ${wide ? 'max-w-4xl' : 'max-w-lg'} flex-col border border-ink-300 bg-white sm:rounded-[3px]`}
       >
         <header className="flex items-start justify-between gap-4 rule-b px-5 py-4">
           <div>

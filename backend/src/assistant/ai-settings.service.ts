@@ -4,7 +4,7 @@ import type { Varchar } from '@prisma/orm-postgres/target/codec-types';
 import type { Models } from '../prisma/contract.d';
 import { db } from '../prisma/db.js';
 import type { AiProvider, ApiKeyStatus, ChatLlmConnection } from './chat-llm-client.js';
-import { apiKeyStatus, ChatLlmClient, GEMINI_BASE_URL } from './chat-llm-client.js';
+import { apiKeyStatus, ChatLlmClient, GEMINI_BASE_URL, LOCAL_KEY } from './chat-llm-client.js';
 
 /**
  * CU11 — Configurar Servicio de IA (Administrador).
@@ -35,6 +35,9 @@ export interface AiSettings {
   contextBudget: number;
   /** Tope de la respuesta del modelo. */
   maxTokens: number;
+  /** El modelo propio (Kaggle / llama.cpp): su URL ya acabada en /v1, o null. */
+  localBaseUrl: string | null;
+  localModel: string | null;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -44,6 +47,8 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
   contextBudget: 24_000,
   maxTokens: 8_192,
+  localBaseUrl: null,
+  localModel: null,
 };
 
 /** ai_settings.base_url y ai_settings.model. */
@@ -76,6 +81,14 @@ export interface AiSettingsInput {
   enabled?: unknown;
   context_budget?: unknown;
   max_tokens?: unknown;
+  /** La URL que da Kaggle/ngrok; vacía o null quita el modelo local. */
+  local_base_url?: unknown;
+  local_model?: unknown;
+}
+
+/** POST /ai/settings/test: qué se prueba. */
+export interface AiSettingsTestInput extends AiSettingsInput {
+  target?: unknown;
 }
 
 export interface AiSettingsResponse {
@@ -85,6 +98,8 @@ export interface AiSettingsResponse {
   enabled: boolean;
   context_budget: number;
   max_tokens: number;
+  local_base_url: string | null;
+  local_model: string | null;
   api_key: ApiKeyStatus;
   /** false mientras se estén usando los valores por defecto, sin guardar. */
   saved: boolean;
@@ -114,6 +129,8 @@ export interface AiStatusResponse {
   model: string;
   /** Por qué no está disponible, para enseñarlo en el editor. */
   reason: string | null;
+  /** El modelo propio: si está configurado y cuál es. */
+  local: { available: boolean; model: string | null };
 }
 
 /** Con qué se llama al modelo según una configuración. */
@@ -124,6 +141,31 @@ export function connectionOf(settings: AiSettings): ChatLlmConnection {
     model: settings.model,
     maxTokens: settings.maxTokens,
   };
+}
+
+/** Con qué se llama al modelo propio, o null si no está configurado. */
+export function localConnectionOf(settings: AiSettings): ChatLlmConnection | null {
+  if (!settings.localBaseUrl || !settings.localModel) {
+    return null;
+  }
+  return {
+    provider: 'OPENAI_COMPATIBLE',
+    baseUrl: settings.localBaseUrl,
+    model: settings.localModel,
+    maxTokens: settings.maxTokens,
+    local: true,
+  };
+}
+
+/**
+ * La URL tal como la da ngrok suele venir sin /v1, que es donde llama.cpp
+ * atiende la API compatible con OpenAI; se le añade para no tener que
+ * acordarse. También se le quitan las rutas que alguien pegue de más.
+ */
+export function normalizeLocalUrl(value: unknown): string {
+  const baseUrl = validateBaseUrl(value);
+  const cleaned = baseUrl.replace(/\/(chat\/completions|models)$/, '');
+  return cleaned.endsWith('/v1') ? cleaned : `${cleaned}/v1`;
 }
 
 /**
@@ -171,6 +213,19 @@ export function mergeSettings(current: AiSettings, input: AiSettingsInput | null
   }
   if (data.max_tokens !== undefined) {
     next.maxTokens = validateInteger('max_tokens', data.max_tokens, MAX_TOKENS_RANGE);
+  }
+  if (data.local_base_url !== undefined) {
+    const empty = data.local_base_url === null || (typeof data.local_base_url === 'string' && data.local_base_url.trim() === '');
+    next.localBaseUrl = empty ? null : normalizeLocalUrl(data.local_base_url);
+    if (empty) {
+      next.localModel = null;
+    }
+  }
+  if (data.local_model !== undefined) {
+    next.localModel =
+      data.local_model === null || (typeof data.local_model === 'string' && data.local_model.trim() === '')
+        ? null
+        : validateModel(data.local_model);
   }
 
   return next;
@@ -252,7 +307,16 @@ export class AiSettingsService {
   async update(userId: string, input: AiSettingsInput): Promise<AiSettingsResponse> {
     await this.assertAdmin(userId);
 
-    const fields = ['provider', 'base_url', 'model', 'enabled', 'context_budget', 'max_tokens'] as const;
+    const fields = [
+      'provider',
+      'base_url',
+      'model',
+      'enabled',
+      'context_budget',
+      'max_tokens',
+      'local_base_url',
+      'local_model',
+    ] as const;
     if (!fields.some((field) => input?.[field] !== undefined)) {
       throw new BadRequestException(`Indique al menos un campo a modificar: ${fields.join(', ')}.`);
     }
@@ -266,6 +330,8 @@ export class AiSettingsService {
       enabled: next.enabled,
       contextBudget: next.contextBudget,
       maxTokens: next.maxTokens,
+      localBaseUrl: next.localBaseUrl as Varchar<typeof BASE_URL_MAX_LENGTH> | null,
+      localModel: next.localModel as Varchar<typeof MODEL_MAX_LENGTH> | null,
       updatedBy: userId,
       // Como en backend_deployments, la fecha la escribe el servicio y no un
       // disparador, para que la base preparada sólo con Prisma se comporte igual.
@@ -285,11 +351,48 @@ export class AiSettingsService {
    * POST /ai/settings/test — prueba la configuración guardada, o la que
    * resulta de aplicarle los campos que lleguen, sin guardarla.
    */
-  async test(userId: string, input: AiSettingsInput | undefined): Promise<AiSettingsTestResponse> {
+  async test(userId: string, input: AiSettingsTestInput | undefined): Promise<AiSettingsTestResponse> {
     await this.assertAdmin(userId);
     const row = await this.findRow();
+    const { target, ...fields } = input ?? {};
+    const settings = mergeSettings(row ? this.fromRow(row) : { ...DEFAULT_AI_SETTINGS }, fields);
 
-    return this.probe(mergeSettings(row ? this.fromRow(row) : { ...DEFAULT_AI_SETTINGS }, input));
+    return target === 'LOCAL' ? this.probeLocal(settings) : this.probe(settings);
+  }
+
+  /**
+   * Prueba el modelo propio. Si no se indicó cuál, se le pregunta al servidor
+   * qué modelos tiene y se usa el primero: llama.cpp sirve uno solo, y así
+   * basta con pegar la URL. El modelo que se usó vuelve en la respuesta para
+   * que la pantalla lo rellene.
+   */
+  private async probeLocal(settings: AiSettings): Promise<AiSettingsTestResponse> {
+    const base = {
+      provider: 'OPENAI_COMPATIBLE' as const,
+      base_url: settings.localBaseUrl ?? '',
+      model: settings.localModel ?? '',
+      api_key: { env: LOCAL_KEY.env, required: false, configured: Boolean(process.env[LOCAL_KEY.env]?.trim()) },
+    };
+
+    if (!settings.localBaseUrl) {
+      return { ...base, ok: false, latency_ms: null, reply: null, message: 'Pegue la URL del modelo local antes de probarla.' };
+    }
+
+    let model = settings.localModel;
+    if (!model) {
+      try {
+        model = (await this.llm.listModels(settings.localBaseUrl))[0] ?? null;
+      } catch (error) {
+        if (!(error instanceof HttpException)) throw error;
+        return { ...base, ok: false, latency_ms: null, reply: null, message: error.message };
+      }
+      if (!model) {
+        return { ...base, ok: false, latency_ms: null, reply: null, message: 'El servidor respondió, pero no tiene ningún modelo cargado.' };
+      }
+    }
+
+    const result = await this.probe({ ...settings, provider: 'OPENAI_COMPATIBLE', baseUrl: settings.localBaseUrl, model }, true);
+    return { ...result, api_key: base.api_key };
   }
 
   /**
@@ -300,8 +403,10 @@ export class AiSettingsService {
    * Un fallo no es un error de la petición, es el resultado de la prueba, así
    * que se devuelve con ok: false en lugar de lanzarse.
    */
-  async probe(settings: AiSettings): Promise<AiSettingsTestResponse> {
-    const apiKey = apiKeyStatus(settings.provider);
+  async probe(settings: AiSettings, local = false): Promise<AiSettingsTestResponse> {
+    const apiKey = local
+      ? { env: LOCAL_KEY.env, required: false, configured: Boolean(process.env[LOCAL_KEY.env]?.trim()) }
+      : apiKeyStatus(settings.provider);
     const base = {
       provider: settings.provider,
       base_url: settings.baseUrl,
@@ -321,7 +426,10 @@ export class AiSettingsService {
 
     const started = Date.now();
     try {
-      const completion = await this.llm.complete(connectionOf(settings), [
+      const connection = local
+        ? { ...connectionOf(settings), local: true }
+        : connectionOf(settings);
+      const completion = await this.llm.complete(connection, [
         { role: 'system', content: PING_INSTRUCTION },
         { role: 'user', content: 'OK' },
       ]);
@@ -367,6 +475,10 @@ export class AiSettingsService {
       provider: settings.provider,
       model: settings.model,
       reason,
+      local: {
+        available: settings.enabled && localConnectionOf(settings) !== null,
+        model: settings.localModel,
+      },
     };
   }
 
@@ -392,6 +504,8 @@ export class AiSettingsService {
       enabled: row.enabled,
       contextBudget: row.contextBudget,
       maxTokens: row.maxTokens,
+      localBaseUrl: row.localBaseUrl ?? null,
+      localModel: row.localModel ?? null,
     };
   }
 
@@ -403,6 +517,8 @@ export class AiSettingsService {
       enabled: settings.enabled,
       context_budget: settings.contextBudget,
       max_tokens: settings.maxTokens,
+      local_base_url: settings.localBaseUrl,
+      local_model: settings.localModel,
       api_key: apiKeyStatus(settings.provider),
       saved: row !== null,
       updated_by: row?.updatedBy ?? null,

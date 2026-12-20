@@ -6,6 +6,8 @@ import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promise
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { Varchar } from '@prisma/orm-postgres/target/codec-types';
+import type { EndpointSpec } from '../assistant/endpoint-proposals.js';
+import { acceptedEndpoints } from '../assistant/endpoint-store.js';
 import { validateDiagram } from '../diagrams/diagram-validator.js';
 import type { FullDiagramResponse } from '../diagrams/diagrams.service.js';
 import { DiagramsService } from '../diagrams/diagrams.service.js';
@@ -33,6 +35,9 @@ import { db } from '../prisma/db.js';
 const PROJECT_NAME = 'backend-generado';
 
 const MODEL_FILE = 'modelo.json';
+
+/** La colección de Postman que escribe el generador en la raíz del proyecto. */
+const POSTMAN_FILE = 'postman_collection.json';
 const REPORT_FILE = 'informe.json';
 
 /** Estados en los que el trabajo ya no va a cambiar por sí solo. */
@@ -57,6 +62,8 @@ interface GenerationReport {
   classes: number;
   entities: number;
   endpoints: number;
+  /** Cuántos de esos endpoints son los aceptados en el chat. */
+  custom_endpoints?: number;
   files: string[];
   notes: string[];
 }
@@ -140,9 +147,13 @@ export class CodegenService {
       completedAt: null,
     });
 
+    // Los endpoints que el equipo aceptó en el chat, comprobados contra el
+    // diagrama de ahora: los que ya no encajan se avisan en el informe.
+    const endpoints = await acceptedEndpoints(diagram);
+
     // Sin await: la petición devuelve el trabajo recién creado y el cliente
     // sigue su estado. Los fallos se guardan en la propia fila.
-    void this.run(job.id, diagramId, diagram);
+    void this.run(job.id, diagramId, diagram, endpoints);
 
     return this.toResponse(job, null);
   }
@@ -171,6 +182,7 @@ export class CodegenService {
     jobId: string,
     diagramId: string,
     diagram: FullDiagramResponse,
+    endpoints: { specs: EndpointSpec[]; skipped: string[] } = { specs: [], skipped: [] },
   ): Promise<void> {
     const directory = join(this.workspace, jobId);
     const project = join(directory, PROJECT_NAME);
@@ -184,7 +196,13 @@ export class CodegenService {
       await writeFile(
         join(directory, MODEL_FILE),
         JSON.stringify(
-          { base_package: this.basePackage, artifact_id: PROJECT_NAME, diagram },
+          {
+            base_package: this.basePackage,
+            artifact_id: PROJECT_NAME,
+            diagram,
+            endpoints: endpoints.specs,
+            skipped_endpoints: endpoints.skipped,
+          },
           null,
           2,
         ),
@@ -455,6 +473,50 @@ export class CodegenService {
     const slug = this.slug(diagram?.name ?? PROJECT_NAME);
 
     return { fileName: `${slug}-backend.zip`, path: archive };
+  }
+
+  /**
+   * La colección de Postman del último backend generado: el CRUD de cada
+   * entidad y los endpoints aceptados en el chat, con ejemplos.
+   *
+   * La escribe el generador con `base_url` apuntando a localhost:8080. Si el
+   * backend está publicado (CU08), se entrega apuntando a su URL pública, que
+   * es donde se va a probar.
+   */
+  async postman(userId: string, diagramId: string): Promise<{ fileName: string; content: string }> {
+    await this.diagramsService.assertDiagramAccess(userId, diagramId);
+
+    const job = await db.orm.public.CodeGenerationJobs.where({ diagramId, status: 'SUCCESS' })
+      .orderBy((row) => row.createdAt.desc())
+      .first();
+    if (!job) {
+      throw new BadRequestException(
+        'Todavía no hay un backend generado para este diagrama. Genérelo para obtener su colección de Postman.',
+      );
+    }
+
+    const file = join(this.workspace, job.id, PROJECT_NAME, POSTMAN_FILE);
+    if (!(await this.exists(file))) {
+      throw new NotFoundException(
+        'Ese backend se generó antes de que hubiera colección de Postman. Vuelva a generarlo.',
+      );
+    }
+
+    const collection = JSON.parse(await readFile(file, 'utf8')) as {
+      variable?: { key: string; value: string }[];
+    };
+    const deployment = await db.orm.public.BackendDeployments.where({ diagramId }).first();
+    if (deployment?.status === 'RUNNING' && deployment.apiUrl) {
+      for (const variable of collection.variable ?? []) {
+        if (variable.key === 'base_url') variable.value = deployment.apiUrl;
+      }
+    }
+
+    const diagram = await db.orm.public.Diagrams.select('name').first({ id: diagramId });
+    return {
+      fileName: `${this.slug(diagram?.name ?? PROJECT_NAME)}.postman_collection.json`,
+      content: JSON.stringify(collection, null, 2),
+    };
   }
 
   /**

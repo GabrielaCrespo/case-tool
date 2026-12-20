@@ -363,6 +363,10 @@ namespace public {
     // su respuesta.
     contextBudget Int                  @default(24000) @map("context_budget")
     maxTokens     Int                  @default(8192) @map("max_tokens")
+    // El modelo propio (llama.cpp en Kaggle, expuesto con ngrok). Sin URL no
+    // hay modelo local y el chat sólo ofrece el de la nube.
+    localBaseUrl  VarChar(500)?        @map("local_base_url")
+    localModel    VarChar(150)?        @map("local_model")
     updatedBy     Uuid?                @map("updated_by")
     createdAt     TimestamptzString    @default(now()) @map("created_at")
     updatedAt     TimestamptzString    @default(now()) @map("updated_at")
@@ -449,6 +453,7 @@ namespace public {
     ANSWER = "ANSWER"
     PROPOSE = "PROPOSE"
     EXECUTE = "EXECUTE"
+    DEVELOP = "DEVELOP"
 
     @@map("ai_mode")
   }

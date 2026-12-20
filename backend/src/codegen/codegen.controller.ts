@@ -65,4 +65,20 @@ export class CodegenController {
 
     return new StreamableFile(createReadStream(path));
   }
+
+  /** La colección de Postman del backend generado (CRUD + endpoints aceptados en el chat). */
+  @Get('diagrams/:id/backend/postman')
+  async postman(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<string> {
+    const { fileName, content } = await this.codegenService.postman(user.id, id);
+
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    response.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-File-Name');
+    response.setHeader('X-File-Name', fileName);
+    return content;
+  }
 }

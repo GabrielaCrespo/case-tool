@@ -21,9 +21,10 @@ import type { Tool } from './tools'
 import {
   ASSOCIATION_CLASS_META,
   RELATIONSHIP_META,
-  associationClassLinks,
+  associationClasses,
   autoClassWidth,
 } from './uml'
+import type { AssociationClass } from './uml'
 import { DEFAULT_CLASS_HEIGHT, DEFAULT_CLASS_WIDTH, UmlClassNode } from './UmlClassNode'
 import type { UmlClassNodeType } from './UmlClassNode'
 import { UmlRelationEdge } from './UmlRelationEdge'
@@ -213,11 +214,57 @@ export function DiagramCanvas({ tool, onToolChange, onRequestDelete }: DiagramCa
       ]),
     )
 
-    // Las dos líneas de una entidad intermedia se dibujan discontinuas; se
-    // calculan sobre el diagrama entero, no relación a relación.
-    const hangingLinks = associationClassLinks(relationships)
+    // Entidades intermedias (clase de asociación): sus dos asociaciones no se
+    // dibujan por separado. En su lugar va una sola línea entre las dos clases
+    // del muchos a muchos, y la entidad intermedia cuelga del medio de esa línea
+    // con un trazo punteado. Esa línea se dibuja con la primera de las dos
+    // asociaciones (así seleccionarla sigue seleccionando una relación real) y
+    // la segunda se omite. Se calcula sobre el diagrama entero.
+    const hangingByFirstLink = new Map<string, AssociationClass>()
+    const omitted = new Set<string>()
+    for (const associationClass of associationClasses(relationships)) {
+      hangingByFirstLink.set(associationClass.links[0].id, associationClass)
+      omitted.add(associationClass.links[1].id)
+    }
 
     return relationships.flatMap((relationship: UmlRelationship) => {
+      if (omitted.has(relationship.id)) return []
+
+      const hanging = hangingByFirstLink.get(relationship.id)
+      if (hanging) {
+        const [first, second] = hanging.links
+        const left = boxes.get(first.source_class_id)
+        const right = boxes.get(second.source_class_id)
+        const middle = boxes.get(hanging.classId)
+        if (!left || !right || !middle) return []
+
+        const [sourceHandle, targetHandle] = sidesBetween(left, right)
+        const isSelected = first.id === selectedRelationshipId || second.id === selectedRelationshipId
+
+        return [
+          {
+            id: first.id,
+            type: 'uml' as const,
+            source: first.source_class_id,
+            target: second.source_class_id,
+            sourceHandle,
+            targetHandle,
+            data: {
+              relationship: first,
+              hanging: {
+                box: middle,
+                // Cuántas del otro lado le tocan a cada extremo: las que la
+                // otra asociación pone del lado de la entidad intermedia.
+                sourceMultiplicity: second.target_multiplicity,
+                targetMultiplicity: first.target_multiplicity,
+              },
+            },
+            selected: isSelected,
+            zIndex: isSelected ? 1 : 0,
+          },
+        ]
+      }
+
       const source = boxes.get(relationship.source_class_id)
       const target = boxes.get(relationship.target_class_id)
       if (!source || !target) return []
@@ -235,7 +282,7 @@ export function DiagramCanvas({ tool, onToolChange, onRequestDelete }: DiagramCa
           target: relationship.target_class_id,
           sourceHandle,
           targetHandle,
-          data: { relationship, associationClass: hangingLinks.has(relationship.id) },
+          data: { relationship },
           selected: relationship.id === selectedRelationshipId,
           zIndex: relationship.id === selectedRelationshipId ? 1 : 0,
         },

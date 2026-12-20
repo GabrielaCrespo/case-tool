@@ -45,8 +45,9 @@ CREATE TYPE diagram_entity_type AS ENUM
 CREATE TYPE ai_provider AS ENUM ('GEMINI', 'OPENAI_COMPATIBLE');
 
 -- CU15 — Hasta dónde llega la IA en un proyecto: sólo responder, proponer
--- cambios que una persona aplica, o aplicarlos ella misma.
-CREATE TYPE ai_mode AS ENUM ('ANSWER', 'PROPOSE', 'EXECUTE');
+-- cambios que una persona aplica, aplicarlos ella misma, o actuar como
+-- desarrollador senior (propone cambios y endpoints del backend por iniciativa propia).
+CREATE TYPE ai_mode AS ENUM ('ANSWER', 'PROPOSE', 'EXECUTE', 'DEVELOP');
 
 CREATE TYPE chat_action_status AS ENUM ('NONE', 'PROPOSED', 'APPLIED', 'REJECTED', 'FAILED');
 
@@ -424,6 +425,10 @@ CREATE TABLE ai_settings (
     enabled         BOOLEAN NOT NULL DEFAULT TRUE,
     context_budget  INTEGER NOT NULL DEFAULT 24000,  -- tokens aproximados de contexto
     max_tokens      INTEGER NOT NULL DEFAULT 8192,   -- tope de la respuesta
+    -- El modelo propio (llama.cpp en Kaggle, expuesto con ngrok). Sin URL no
+    -- hay modelo local y el chat sólo ofrece el de la nube.
+    local_base_url  VARCHAR(500),
+    local_model     VARCHAR(150),
     updated_by      UUID REFERENCES users(id) ON DELETE SET NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()

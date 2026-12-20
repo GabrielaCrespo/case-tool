@@ -5,6 +5,7 @@ import type {
   AiSettingsInput,
   AiSettingsTest,
   AiStatus,
+  ChatEngine,
   AssociationClassInput,
   AssociationClassResult,
   AttributeInput,
@@ -120,6 +121,8 @@ export const backendApi = {
   status: (diagramId: string) => api.get<CodegenJob | null>(`/diagrams/${diagramId}/backend`),
   /** CU08 — El proyecto generado, comprimido. */
   download: (diagramId: string) => api.getFile(`/diagrams/${diagramId}/backend/download`),
+  /** La colección de Postman: CRUD + endpoints aceptados en el chat. */
+  postman: (diagramId: string) => api.getFile(`/diagrams/${diagramId}/backend/postman`),
 }
 
 /**
@@ -207,11 +210,14 @@ export const aiApi = {
  */
 export const chatApi = {
   list: (projectId: string) => api.get<ChatMessage[]>(`/projects/${projectId}/chat`),
-  ask: (projectId: string, body: { content: string; diagram_id: string | null }) =>
+  ask: (projectId: string, body: { content: string; diagram_id: string | null; engine: ChatEngine }) =>
     api.post<ChatMessage>(`/projects/${projectId}/chat`, body),
   /** CU15 — Aplicar o descartar lo que propuso la IA; vuelve el mensaje ya resuelto. */
   apply: (messageId: string) => api.post<ChatMessage>(`/chat/${messageId}/apply`),
   reject: (messageId: string) => api.post<ChatMessage>(`/chat/${messageId}/reject`),
+  /** Aceptar o rechazar un endpoint que sugirió la IA; vuelve el mensaje actualizado. */
+  decideEndpoint: (messageId: string, endpointId: string, decision: 'ACCEPTED' | 'REJECTED' | 'PENDING') =>
+    api.post<ChatMessage>(`/chat/${messageId}/endpoints/${endpointId}`, { decision }),
 }
 
 /**
@@ -237,7 +243,8 @@ export const assistantApi = {
   status: () => api.get<AiStatus>('/ai/status'),
   settings: () => api.get<AiSettings>('/ai/settings'),
   updateSettings: (body: AiSettingsInput) => api.patch<AiSettings>('/ai/settings', body),
-  testSettings: (body: AiSettingsInput) => api.post<AiSettingsTest>('/ai/settings/test', body),
+  testSettings: (body: AiSettingsInput & { target?: 'CLOUD' | 'LOCAL' }) =>
+    api.post<AiSettingsTest>('/ai/settings/test', body),
 }
 
 /** CU02 — Relaciones entre clases y sus multiplicidades. */

@@ -367,6 +367,51 @@ describe('CU06 — el archivo tiene la forma que espera Enterprise Architect', (
     );
   });
 
+  it('también reconoce la intermedia cuando «muchos» está escrito «*» o «1..*»', () => {
+    // Así la dibuja a mano mucha gente, y el lienzo ya la muestra punteada:
+    // con sólo «0..*» llegaba a EA como dos asociaciones sueltas.
+    const intermediate = diagram.classes.find((umlClass) => umlClass.name === 'Class6')!;
+    for (const many of ['*', '1..*']) {
+      const variant = {
+        ...diagram,
+        relationships: diagram.relationships.map((relationship) =>
+          relationship.target_class_id === intermediate.id
+            ? { ...relationship, target_multiplicity: many }
+            : relationship,
+        ),
+      };
+
+      const written = generateXmi(variant);
+      expect(written).toContain('<UML:TaggedValue tag="associationclass"');
+      expect([...written.matchAll(/<UML:Association /g)]).toHaveLength(
+        [...xmi.matchAll(/<UML:Association /g)].length,
+      );
+
+      // Al volver a leerlo sigue siendo la intermedia de las mismas dos clases.
+      const back = parseXmi(written);
+      const names = new Map(back.classes.map((umlClass) => [umlClass.id, umlClass.name]));
+      const links = back.relationships.filter(
+        (relationship) => names.get(relationship.target) === 'Class6',
+      );
+      expect(links).toHaveLength(2);
+      expect(links.every((link) => link.sourceMultiplicity === '1')).toBe(true);
+    }
+  });
+
+  it('con otras multiplicidades no la convierte: no es una tabla intermedia', () => {
+    const intermediate = diagram.classes.find((umlClass) => umlClass.name === 'Class6')!;
+    const variant = {
+      ...diagram,
+      relationships: diagram.relationships.map((relationship) =>
+        relationship.target_class_id === intermediate.id
+          ? { ...relationship, target_multiplicity: '0..1' }
+          : relationship,
+      ),
+    };
+
+    expect(generateXmi(variant)).not.toContain('<UML:TaggedValue tag="associationclass"');
+  });
+
   it('al volver a leerlo, el id no se importa como atributo: la entidad ya lo tiene', () => {
     // El otro lado de la regla anterior. Un modelo de EA cuyas tablas traen su
     // columna «id» —o uno que esta herramienta acaba de exportar— se importa

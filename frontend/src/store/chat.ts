@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { ApiError } from '../api/client'
 import { assistantApi, chatApi, projectsApi } from '../api/endpoints'
-import type { AiMode, AiStatus, ChatMessage } from '../api/types'
+import type { AiMode, AiStatus, ChatEngine, ChatMessage } from '../api/types'
 import type { AiStatusEvent } from '../realtime/types'
 import { useAuthStore } from './auth'
 
@@ -31,6 +31,12 @@ interface ChatStore {
   ownerId: string | null
   /** La pregunta a la que la IA está respondiendo ahora mismo. */
   answering: string | null
+  /**
+   * Qué IA contesta las preguntas de este usuario. Lo elige cada uno y se
+   * recuerda en el navegador; el resto del equipo ve qué IA contestó cada vez.
+   */
+  engine: ChatEngine
+  setEngine: (engine: ChatEngine) => void
   open: boolean
   /** Mensajes de otros llegados con el panel cerrado. */
   unread: number
@@ -44,6 +50,12 @@ interface ChatStore {
   ask: (content: string, diagramId: string | null) => Promise<string | null>
   /** CU15 — Aplicar o descartar una propuesta; devuelve el motivo si no se pudo. */
   resolve: (messageId: string, decision: 'apply' | 'reject') => Promise<string | null>
+  /** Aceptar, rechazar o dejar pendiente un endpoint sugerido por la IA. */
+  decideEndpoint: (
+    messageId: string,
+    endpointId: string,
+    decision: 'ACCEPTED' | 'REJECTED' | 'PENDING',
+  ) => Promise<string | null>
   /** CU15 — Sólo el propietario; devuelve el motivo si no se pudo. */
   setMode: (mode: AiMode) => Promise<string | null>
   setOpen: (open: boolean) => void
@@ -52,6 +64,21 @@ interface ChatStore {
 
 function byDate(a: ChatMessage, b: ChatMessage): number {
   return a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+}
+
+const ENGINE_KEY = 'case-tool.chat-engine'
+
+function savedEngine(): ChatEngine {
+  try {
+    return localStorage.getItem(ENGINE_KEY) === 'LOCAL' ? 'LOCAL' : 'CLOUD'
+  } catch {
+    return 'CLOUD'
+  }
+}
+
+/** El modelo local sólo se pide si está configurado; si no, contesta la nube. */
+export function effectiveEngine(state: { engine: ChatEngine; ai: AiStatus | null }): ChatEngine {
+  return state.engine === 'LOCAL' && state.ai?.local?.available ? 'LOCAL' : 'CLOUD'
 }
 
 const initialState = {
@@ -69,6 +96,17 @@ const initialState = {
 
 export const useChatStore = create<ChatStore>((set, get) => ({
   ...initialState,
+  // Fuera de initialState: cambiar de proyecto no le cambia a nadie su elección.
+  engine: savedEngine(),
+
+  setEngine(engine) {
+    try {
+      localStorage.setItem(ENGINE_KEY, engine)
+    } catch {
+      // Sin almacenamiento (modo privado estricto) vale sólo para esta sesión.
+    }
+    set({ engine })
+  },
 
   async load(projectId) {
     if (get().projectId === projectId && get().loadStatus !== 'error') return
@@ -134,7 +172,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!projectId) return 'No hay un proyecto abierto.'
 
     try {
-      get().receive(await chatApi.ask(projectId, { content, diagram_id: diagramId }))
+      get().receive(await chatApi.ask(projectId, { content, diagram_id: diagramId, engine: effectiveEngine(get()) }))
       return null
     } catch (error) {
       // Si la IA dejó de estar disponible, el panel tiene que saberlo.
@@ -153,6 +191,15 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       return null
     } catch (error) {
       return error instanceof ApiError ? error.message : 'No se pudo resolver la propuesta.'
+    }
+  },
+
+  async decideEndpoint(messageId, endpointId, decision) {
+    try {
+      get().receive(await chatApi.decideEndpoint(messageId, endpointId, decision))
+      return null
+    } catch (error) {
+      return error instanceof ApiError ? error.message : 'No se pudo guardar la decisión.'
     }
   },
 
