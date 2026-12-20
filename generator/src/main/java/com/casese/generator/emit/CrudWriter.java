@@ -28,9 +28,16 @@ import javax.lang.model.element.Modifier;
 final class CrudWriter {
 
   private final Blueprint blueprint;
+  private final CustomEndpoints custom;
 
   CrudWriter(Blueprint blueprint) {
+    this(blueprint, new CustomEndpoints(blueprint, List.of()));
+  }
+
+  /** Con los endpoints aceptados en el chat, que se añaden a las mismas tres capas. */
+  CrudWriter(Blueprint blueprint, CustomEndpoints custom) {
     this.blueprint = blueprint;
+    this.custom = custom;
   }
 
   /** {@code interface ClienteRepository extends JpaRepository<Cliente, Long>}. */
@@ -43,6 +50,7 @@ final class CrudWriter {
         .addModifiers(Modifier.PUBLIC)
         .addAnnotation(Jpa.REPOSITORY_ANNOTATION)
         .addSuperinterface(ParameterizedTypeName.get(Jpa.JPA_REPOSITORY, entity, id.box()))
+        .addMethods(custom.repositoryMethods(plan))
         .build();
   }
 
@@ -165,6 +173,7 @@ final class CrudWriter {
                 .addStatement("this.repository.deleteById(id)")
                 .addStatement("return true")
                 .build())
+        .addMethods(custom.serviceMethods(plan))
         .build();
   }
 
@@ -251,6 +260,7 @@ final class CrudWriter {
                     Jpa.RESPONSE_ENTITY,
                     Jpa.RESPONSE_ENTITY)
                 .build())
+        .addMethods(custom.controllerMethods(plan))
         .build();
   }
 

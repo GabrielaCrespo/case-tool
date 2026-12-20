@@ -14,6 +14,8 @@ public record GenerationReport(
     int classes,
     int entities,
     int endpoints,
+    /** De esos endpoints, cuántos son los aceptados en el chat. */
+    int customEndpoints,
     List<String> files,
     /** Decisiones que el generador tomó por su cuenta y conviene revisar. */
     List<String> notes) {}

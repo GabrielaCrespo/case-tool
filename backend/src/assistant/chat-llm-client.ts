@@ -48,6 +48,18 @@ export const PROVIDER_KEYS: Record<AiProvider, { env: string; required: boolean 
 };
 
 /**
+ * La llave del modelo propio (Kaggle / llama.cpp). Opcional: llama.cpp no la
+ * pide salvo que se arranque con --api-key. Va aparte de CHAT_LLM_API_KEY para
+ * no mandar la llave de la nube (Groq) a un servidor de terceros.
+ */
+export const LOCAL_KEY = { env: 'LOCAL_LLM_API_KEY', required: false } as const;
+
+/** La llave que corresponde a una conexión: la del modelo local o la de su proveedor. */
+function keyOf(connection: ChatLlmConnection): { env: string; required: boolean } {
+  return connection.local ? LOCAL_KEY : PROVIDER_KEYS[connection.provider];
+}
+
+/**
  * Cuánto se espera una respuesta. Más que en GroqService: los modelos de
  * Gemini 3 piensan siempre antes de contestar, y el contexto del chat —memoria,
  * diagrama y conversación— es mucho más largo que una orden de CU04.
@@ -80,6 +92,13 @@ export interface ChatLlmConnection {
   baseUrl: string;
   model: string;
   maxTokens: number;
+  /**
+   * El modelo propio (llama.cpp en Kaggle, detrás de ngrok). Se le apaga el
+   * razonamiento —Qwen 3.5 piensa por defecto y, con un tope de tokens, a
+   * veces se queda sin escribir nada— y se le pasa la cabecera que hace que
+   * ngrok no conteste con su página de aviso.
+   */
+  local?: boolean;
 }
 
 export interface ChatLlmMessage {
@@ -131,6 +150,7 @@ export class ChatLlmClient {
       model: connection.model,
       messages,
       max_tokens: connection.maxTokens,
+      ...(connection.local ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     });
     const choice = raw.choices?.[0];
 
@@ -209,7 +229,8 @@ export class ChatLlmClient {
    * se arreglan de forma distinta.
    */
   private async post(connection: ChatLlmConnection, body: unknown): Promise<ChatResponse> {
-    const key = apiKeyStatus(connection.provider);
+    const { env, required } = keyOf(connection);
+    const key = { env, required, configured: (process.env[env]?.trim() ?? '').length > 0 };
 
     if (key.required && !key.configured) {
       throw new ServiceUnavailableException(
@@ -246,7 +267,7 @@ export class ChatLlmClient {
   }
 
   private async send(connection: ChatLlmConnection, body: unknown): Promise<Response> {
-    const key = process.env[PROVIDER_KEYS[connection.provider].env]?.trim();
+    const key = process.env[keyOf(connection).env]?.trim();
 
     try {
       return await fetch(`${connection.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
@@ -254,6 +275,7 @@ export class ChatLlmClient {
         headers: {
           'Content-Type': 'application/json',
           ...(key ? { Authorization: `Bearer ${key}` } : {}),
+          ...(connection.local ? { 'ngrok-skip-browser-warning': '1' } : {}),
         },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
@@ -267,6 +289,35 @@ export class ChatLlmClient {
         `El asistente de IA no está disponible: no se pudo contactar con ${hostOf(connection.baseUrl)}.`,
       );
     }
+  }
+
+  /**
+   * Los modelos que sirve un servidor compatible con OpenAI (GET /models).
+   * Sirve para que, al pegar la URL del modelo local, no haya que copiar a
+   * mano un nombre como «unsloth/Qwen3.5-35B-A3B-GGUF:UD-Q4_K_XL».
+   */
+  async listModels(baseUrl: string): Promise<string[]> {
+    const key = process.env[LOCAL_KEY.env]?.trim();
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
+        headers: {
+          'ngrok-skip-browser-warning': '1',
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        },
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      throw new ServiceUnavailableException(`No se pudo contactar con ${hostOf(baseUrl)}.`);
+    }
+    if (!response.ok) {
+      throw new ServiceUnavailableException(
+        `${hostOf(baseUrl)} respondió ${response.status} al pedir la lista de modelos. ¿La URL termina en /v1?`,
+      );
+    }
+
+    const body = (await response.json().catch(() => null)) as { data?: { id?: unknown }[] } | null;
+    return (body?.data ?? []).map((entry) => entry.id).filter((id): id is string => typeof id === 'string');
   }
 
   /**
@@ -305,7 +356,7 @@ export class ChatLlmClient {
 
   private errorFor(connection: ChatLlmConnection, status: number, detail: string): Error {
     this.logger.error(`El servicio de IA respondió ${status}: ${detail}`);
-    const key = PROVIDER_KEYS[connection.provider].env;
+    const key = keyOf(connection).env;
 
     switch (status) {
       case 400:

@@ -3,6 +3,8 @@ import type { RawAction } from '../ai/uml-actions.js';
 import { fold, parseActions } from '../ai/uml-actions.js';
 import type { LockState } from '../collaboration/collaboration-events.js';
 import type { FullDiagramResponse } from '../diagrams/diagrams.service.js';
+import type { StoredEndpoint } from './endpoint-proposals.js';
+import { readStoredEndpoints } from './endpoint-proposals.js';
 
 /**
  * CU15 — Delegar Ejecución de Tareas a la IA: las propuestas de cambio.
@@ -20,6 +22,12 @@ export interface StoredProposal {
   actions: RawAction[];
   /** Qué hará cada paso, en castellano, para la tarjeta del chat. */
   summary: string[];
+  /**
+   * Endpoints que la IA recomienda para el backend generado, cada uno con su
+   * decisión (endpoint-proposals.ts). Van aparte de las acciones: no cambian el
+   * diagrama y se aceptan o rechazan de uno en uno.
+   */
+  endpoints?: StoredEndpoint[];
 }
 
 /**
@@ -47,14 +55,20 @@ export function readStoredProposal(value: unknown): StoredProposal | null {
   if (value === null || typeof value !== 'object') {
     return null;
   }
-  const { actions, summary } = value as { actions?: unknown; summary?: unknown };
+  const { actions, summary, endpoints } = value as {
+    actions?: unknown;
+    summary?: unknown;
+    endpoints?: unknown;
+  };
 
   if (!Array.isArray(actions) || !Array.isArray(summary)) {
     return null;
   }
+  const stored = readStoredEndpoints(endpoints);
   return {
     actions: actions as RawAction[],
     summary: summary.filter((line): line is string => typeof line === 'string'),
+    ...(stored.length > 0 ? { endpoints: stored } : {}),
   };
 }
 

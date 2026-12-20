@@ -31,8 +31,11 @@ export interface ChatMessage {
   /** En la respuesta de la IA, la pregunta a la que contesta. */
   reply_to: string | null
   content: string
-  /** CU15 — Los cambios que propone la IA; `summary` dice qué hará cada uno. */
-  proposed_actions: { actions: unknown[]; summary: string[] } | null
+  /**
+   * CU15 — Los cambios que propone la IA; `summary` dice qué hará cada uno.
+   * `endpoints` son los endpoints que recomienda para el backend generado.
+   */
+  proposed_actions: { actions: unknown[]; summary: string[]; endpoints?: SuggestedEndpoint[] } | null
   action_status: 'NONE' | 'PROPOSED' | 'APPLIED' | 'REJECTED' | 'FAILED'
   /** Qué se hizo al aplicarlos, o por qué no se pudo. */
   action_result: string | null
@@ -43,6 +46,38 @@ export interface ChatMessage {
   /** La IA no pudo responder; content lo explica. */
   error_message: string | null
   created_at: string
+}
+
+/** Un endpoint del backend generado que sugirió la IA en el chat. */
+export type EndpointDecision = 'PENDING' | 'ACCEPTED' | 'REJECTED'
+
+export interface SuggestedEndpoint {
+  id: string
+  spec: {
+    kind: 'FILTER_BY_FIELD' | 'RANGE' | 'BY_PARENT' | 'COUNT' | 'EXISTS'
+    entity: string
+    field: string | null
+    parent: string | null
+  }
+  detail: {
+    method: 'GET'
+    path: string
+    params: { name: string; type: string; where: 'query' | 'path'; example: string }[]
+    example_url: string
+    title: string
+    description: string
+    purpose: string
+    layers: { controller: string; service: string; repository: string }
+    java: { controller: string; service: string; repository: string }
+    jpql: string | null
+    sql: string
+    participants: string[]
+    steps: { from: number; to: number; label: string; reply: boolean }[]
+    responses: { status: number; description: string; example: string | null }[]
+  }
+  status: EndpointDecision
+  decided_by: { id: string; full_name: string } | null
+  decided_at: string | null
 }
 
 /** CU14 — Qué se guarda en la memoria del proyecto. */
@@ -91,6 +126,9 @@ export interface AiSettings {
   enabled: boolean
   context_budget: number
   max_tokens: number
+  /** El modelo propio (Kaggle / llama.cpp): URL acabada en /v1, o null. */
+  local_base_url: string | null
+  local_model: string | null
   api_key: ApiKeyStatus
   /** false mientras se usan los valores por defecto, sin guardar. */
   saved: boolean
@@ -105,7 +143,12 @@ export interface AiSettingsInput {
   enabled?: boolean
   context_budget?: number
   max_tokens?: number
+  local_base_url?: string | null
+  local_model?: string | null
 }
+
+/** Qué IA contesta una pregunta del chat: la de la nube o el modelo propio. */
+export type ChatEngine = 'CLOUD' | 'LOCAL'
 
 export interface AiSettingsTest {
   ok: boolean
@@ -126,6 +169,8 @@ export interface AiStatus {
   model: string
   /** Por qué no está disponible. */
   reason: string | null
+  /** El modelo propio: si está configurado y cuál es. */
+  local: { available: boolean; model: string | null }
 }
 
 export interface AuthResponse {
@@ -138,7 +183,7 @@ export interface AuthResponse {
  * CU15 — Hasta dónde llega la IA del chat en el proyecto: sólo responder,
  * proponer cambios que una persona aplica, o aplicarlos ella misma.
  */
-export type AiMode = 'ANSWER' | 'PROPOSE' | 'EXECUTE'
+export type AiMode = 'ANSWER' | 'PROPOSE' | 'EXECUTE' | 'DEVELOP'
 
 export interface Project {
   id: string
@@ -554,6 +599,8 @@ export interface CodegenSummary {
   classes: number
   entities: number
   endpoints: number
+  /** De esos endpoints, cuántos son los aceptados en el chat con la IA. */
+  custom_endpoints?: number
   files: string[]
   /** Decisiones que el generador tomó por su cuenta y conviene revisar. */
   notes: string[]

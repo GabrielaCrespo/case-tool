@@ -25,10 +25,12 @@ import java.util.List;
 public final class ProjectGenerator {
 
   private final Blueprint blueprint;
+  private final GenerationRequest request;
   private final List<String> written = new ArrayList<>();
 
   public ProjectGenerator(GenerationRequest request) {
     this.blueprint = new Blueprint(request);
+    this.request = request;
   }
 
   public GenerationReport generate(Path output) throws IOException {
@@ -37,7 +39,9 @@ public final class ProjectGenerator {
 
     SupportWriter support = new SupportWriter(blueprint);
     EntityWriter entities = new EntityWriter(blueprint);
-    CrudWriter crud = new CrudWriter(blueprint);
+    // Los endpoints aceptados en el chat con la IA van en las mismas capas que el CRUD.
+    CustomEndpoints custom = new CustomEndpoints(blueprint, request.endpoints());
+    CrudWriter crud = new CrudWriter(blueprint, custom);
 
     java(sources, blueprint.basePackage(), support.application());
     java(sources, blueprint.basePackage(), support.cors());
@@ -58,7 +62,7 @@ public final class ProjectGenerator {
         java(sources, blueprint.repositoryPackage(), crud.repository(plan));
         java(sources, blueprint.servicePackage(), crud.service(plan));
         java(sources, blueprint.controllerPackage(), crud.controller(plan));
-        endpoints += 5;
+        endpoints += 5 + custom.of(plan).size();
       }
     }
 
@@ -77,6 +81,9 @@ public final class ProjectGenerator {
     text(output, "src/main/resources/application.properties", resourceWriter.applicationProperties());
     text(output, "README.md", resourceWriter.readme());
 
+    // Para probarlo desde Postman sin escribir ninguna petición a mano.
+    text(output, "postman_collection.json", new PostmanWriter(blueprint, custom).write());
+
     // Con estos dos el proyecto se publica sin tener Java ni Maven instalados,
     // que es como lo despliega la herramienta y como lo probaría cualquiera.
     text(output, "Dockerfile", resourceWriter.dockerfile());
@@ -88,8 +95,17 @@ public final class ProjectGenerator {
         blueprint.model().classes().size(),
         blueprint.entities().size(),
         endpoints,
+        custom.all().size(),
         List.copyOf(written),
-        blueprint.notes());
+        notes(custom));
+  }
+
+  /** Los avisos del plan, más los de los endpoints aceptados que no se pudieron generar. */
+  private List<String> notes(CustomEndpoints custom) {
+    List<String> notes = new ArrayList<>(blueprint.notes());
+    request.skippedEndpoints().forEach(note -> notes.add("Endpoint aceptado que ya no encaja: " + note));
+    notes.addAll(custom.notes());
+    return List.copyOf(notes);
   }
 
   private void java(Path sources, String packageName, TypeSpec type) throws IOException {

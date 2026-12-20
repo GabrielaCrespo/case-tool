@@ -72,4 +72,16 @@ export class AssistantController {
   ): Promise<ChatMessageResponse> {
     return this.assistant.reject(user.id, messageId);
   }
+
+  /** Aceptar, rechazar o volver a dejar pendiente un endpoint que sugirió la IA. */
+  @Post('chat/:messageId/endpoints/:endpointId')
+  @HttpCode(HttpStatus.OK)
+  decideEndpoint(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Param('endpointId', ParseUUIDPipe) endpointId: string,
+    @Body() body: { decision?: unknown },
+  ): Promise<ChatMessageResponse> {
+    return this.assistant.decideEndpoint(user.id, messageId, endpointId, body?.decision);
+  }
 }

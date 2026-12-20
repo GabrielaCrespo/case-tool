@@ -121,21 +121,31 @@ export const ASSOCIATION_CLASS_META = {
   hint: 'Une dos entidades a través de una tercera, para un muchos a muchos.',
 } as const
 
+/** Multiplicidades que significan «muchos» en el lado de la entidad intermedia. */
+const MANY = new Set(['*', '0..*', '1..*'])
+
+/** Una entidad intermedia y las dos asociaciones que la unen a los dos lados. */
+export interface AssociationClass {
+  classId: string
+  links: [UmlRelationship, UmlRelationship]
+}
+
 /**
- * Las dos líneas que sostienen a una entidad intermedia.
+ * Las entidades intermedias del diagrama, con sus dos líneas.
  *
  * En el modelo una entidad intermedia no es nada especial: es una tabla más,
  * unida a cada lado con una asociación 1 : 0..*, que es lo que CU07 necesita
- * para generar el backend. Pero en UML —y en Enterprise Architect— esa caja se
- * dibuja colgando de la línea que une a las otras dos con un trazo
- * DISCONTINUO, y es así como se reconoce de un vistazo un muchos a muchos ya
- * resuelto. Aquí se marcan esas dos líneas para poder dibujarlas igual.
+ * para generar el backend. Pero en UML —y en Enterprise Architect— se dibuja
+ * como clase de asociación: una sola línea entre las dos clases del muchos a
+ * muchos, y la entidad intermedia colgando del medio de esa línea con un trazo
+ * punteado. Así se reconoce de un vistazo un muchos a muchos ya resuelto.
  *
  * El patrón es el mismo que reconoce el exportador de CU06: la clase no
  * participa en ninguna otra relación y las dos que llegan a ella vienen de
- * clases distintas, con 1 y 0..* o sin multiplicidad ninguna.
+ * clases distintas, con 1 del lado de cada clase y «muchos» (*, 0..* o 1..*)
+ * del lado de la entidad intermedia, o sin multiplicidad ninguna.
  */
-export function associationClassLinks(relationships: UmlRelationship[]): Set<string> {
+export function associationClasses(relationships: UmlRelationship[]): AssociationClass[] {
   const touching = new Map<string, UmlRelationship[]>()
   for (const relationship of relationships) {
     // Los dos extremos se cuentan por separado, aunque sean la misma clase:
@@ -145,7 +155,7 @@ export function associationClassLinks(relationships: UmlRelationship[]): Set<str
     }
   }
 
-  const links = new Set<string>()
+  const found: AssociationClass[] = []
 
   for (const [classId, all] of touching) {
     const isIntermediate =
@@ -154,18 +164,17 @@ export function associationClassLinks(relationships: UmlRelationship[]): Set<str
         (link) =>
           link.relationship_type === 'ASSOCIATION' &&
           link.target_class_id === classId &&
-          ((link.source_multiplicity === '1' && link.target_multiplicity === '0..*') ||
+          ((link.source_multiplicity === '1' && MANY.has(link.target_multiplicity ?? '')) ||
             (link.source_multiplicity === null && link.target_multiplicity === null)),
       ) &&
       all[0].source_class_id !== all[1].source_class_id
 
     if (!isIntermediate) continue
 
-    links.add(all[0].id)
-    links.add(all[1].id)
+    found.push({ classId, links: [all[0], all[1]] })
   }
 
-  return links
+  return found
 }
 
 /** Color con el que se resalta el elemento seleccionado. */

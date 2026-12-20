@@ -284,6 +284,26 @@
                   "kind": "scalar"
                 }
               },
+              "localBaseUrl": {
+                "nullable": true,
+                "type": {
+                  "codecId": "sql/varchar@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "length": 500
+                  }
+                }
+              },
+              "localModel": {
+                "nullable": true,
+                "type": {
+                  "codecId": "sql/varchar@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "length": 150
+                  }
+                }
+              },
               "maxTokens": {
                 "nullable": false,
                 "type": {
@@ -360,6 +380,12 @@
                 },
                 "id": {
                   "column": "id"
+                },
+                "localBaseUrl": {
+                  "column": "local_base_url"
+                },
+                "localModel": {
+                  "column": "local_model"
                 },
                 "maxTokens": {
                   "column": "max_tokens"
@@ -3291,7 +3317,8 @@
               "members": [
                 "ANSWER",
                 "PROPOSE",
-                "EXECUTE"
+                "EXECUTE",
+                "DEVELOP"
               ],
               "typeName": "ai_mode"
             },
@@ -3690,6 +3717,22 @@
                   },
                   "nativeType": "uuid",
                   "nullable": false
+                },
+                "local_base_url": {
+                  "codecId": "sql/varchar@1",
+                  "nativeType": "character varying",
+                  "nullable": true,
+                  "typeParams": {
+                    "length": 500
+                  }
+                },
+                "local_model": {
+                  "codecId": "sql/varchar@1",
+                  "nativeType": "character varying",
+                  "nullable": true,
+                  "typeParams": {
+                    "length": 150
+                  }
                 },
                 "max_tokens": {
                   "codecId": "pg/int4@1",
@@ -6004,7 +6047,8 @@
               "values": [
                 "ANSWER",
                 "PROPOSE",
-                "EXECUTE"
+                "EXECUTE",
+                "DEVELOP"
               ]
             },
             "AiProvider": {
@@ -6113,7 +6157,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "53d0ba4c84eefa00a8508f9d02782a1a01e2bac9081198cb0d7aeecbf360a8d6"
+    "storageHash": "c00abc187b2c5f3b622059ef4814cabc0421e3c67d39d6bfc281db06572a7987"
   },
   "capabilities": {
     "postgres": {

@@ -299,7 +299,9 @@ interface Context {
  * el que produce la herramienta «Entidad intermedia» del lienzo y el que crea
  * la lectura de una imagen (CU05): la clase no participa en ninguna otra
  * relación, y las dos que llegan a ella vienen de clases distintas con
- * multiplicidad 1 en el origen y 0..* en ella. Se admiten también las dos sin
+ * multiplicidad 1 en el origen y «muchos» en ella —escrito «*», «0..*» o
+ * «1..*», la misma regla que usa el lienzo para dibujarla con la línea
+ * punteada—. Se admiten también las dos sin
  * multiplicidad —así quedan cuando se dibujan a mano—, y entonces el archivo
  * las devuelve con la que les corresponde: una fila de la tabla intermedia
  * pertenece a una fila de cada lado.
@@ -308,6 +310,16 @@ interface Context {
  * dos relaciones con otras multiplicidades no es una tabla intermedia, y
  * dibujarla como tal en EA diría del modelo algo que el modelo no dice.
  */
+/**
+ * Si un extremo es «muchos». Las tres formas significan lo mismo para la tabla
+ * intermedia, y el lienzo (frontend/src/features/editor/uml.ts) las acepta
+ * todas: con sólo «0..*», una intermedia dibujada a mano con «*» se veía
+ * punteada en el editor y llegaba a EA como dos asociaciones sueltas.
+ */
+function isManyEnd(multiplicity: string | null): boolean {
+  return multiplicity === '*' || multiplicity === '0..*' || multiplicity === '1..*';
+}
+
 function toConnectors(diagram: FullDiagramResponse): {
   connectors: Connector[];
   intermediates: Map<string, string>;
@@ -334,7 +346,7 @@ function toConnectors(diagram: FullDiagramResponse): {
         (link) =>
           link.relationship_type === 'ASSOCIATION' &&
           link.target_class_id === umlClass.id &&
-          ((link.source_multiplicity === '1' && link.target_multiplicity === '0..*') ||
+          ((link.source_multiplicity === '1' && isManyEnd(link.target_multiplicity)) ||
             (link.source_multiplicity === null && link.target_multiplicity === null)),
       ) &&
       links[0].source_class_id !== links[1].source_class_id;
