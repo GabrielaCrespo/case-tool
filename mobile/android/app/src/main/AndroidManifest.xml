@@ -14,10 +14,15 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
+    <!-- usesCleartextTraffic: el backend publicado en local responde por http
+         (DEPLOY_TLS=false, http://<IP del portátil>/d/...). Sin esto Android
+         bloquea esas peticiones en el APK de release —el de debug ya lo
+         permite— y la app dice que no pudo hablar con el backend. -->
     <application
         android:label="CASE Tool"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
