@@ -554,7 +554,10 @@ function classElement(umlClass: UmlClass, context: Context): string[] {
       lines.push(tag(10, 'static', attribute.is_static ? '1' : '0'));
       if (attribute.is_derived) lines.push(tag(10, 'derived', '1'));
       lines.push(tag(10, 'collection', bounds.upper === '1' ? 'false' : 'true'));
-      lines.push(tag(10, 'position', String(attribute.order_index)));
+      // La posición es la del atributo en la clase exportada, no su
+      // order_index: la clave «id» se añade delante con order_index 0 y
+      // chocaría con el primer atributo propio, y EA ordena por este número.
+      lines.push(tag(10, 'position', String(index)));
       /*
        * Los límites son siempre 1 y 1, como en los archivos de EA, y no se
        * usan para decir si la columna admite nulos. EA entiende cualquier otro

@@ -312,6 +312,19 @@ describe('CU06 — el archivo tiene la forma que espera Enterprise Architect', (
     expect(xmi).toMatch(/<UML:DataType xmi\.id="eaxmiid\d+" name="Long"/);
   });
 
+  it('numera la posición de los atributos sin repetir, con el id primero', () => {
+    // EA ordena los atributos de cada caja por esta etiqueta. El «id» se añade
+    // con order_index 0, igual que el primer atributo propio: si se escribiera
+    // el order_index, los dos quedarían empatados en la posición 0.
+    for (const [body] of xmi.matchAll(/<UML:Class name="(?!EARootClass)[^"]*"[\s\S]*?<\/UML:Class>/g)) {
+      const names = [...body.matchAll(/<UML:Attribute name="([^"]+)"/g)].map((m) => m[1]);
+      if (names.length === 0) continue;
+      const positions = [...body.matchAll(/<UML:Attribute [\s\S]*?tag="position" value="(\d+)"/g)].map((m) => Number(m[1]));
+      expect(names[0]).toBe('id');
+      expect(positions).toEqual(names.map((_, index) => index));
+    }
+  });
+
   it('escribe un solo id aunque la clase guardada ya tuviera el suyo', () => {
     // Un modelo importado de EA antes de esta regla trae su propia columna
     // «id»; escribir además la implícita daría dos columnas iguales en la misma
