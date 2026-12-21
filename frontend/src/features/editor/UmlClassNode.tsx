@@ -276,28 +276,28 @@ export function UmlClassNode({ id, data, selected }: NodeProps<UmlClassNodeType>
 }
 
 /**
- * La clave primaria dibujada: «PK id : Long».
+ * La clave primaria dibujada en notación UML 2.5: «- id : Long {id}».
  *
- * Se lee igual que un atributo pero en gris y sin doble clic, porque no hay
- * nada que cambiarle: no está en el modelo, la pone la herramienta en toda
- * entidad, y es lo que evita las claves primarias escritas a mano que después
- * impedían generar la base de datos.
+ * UML no tiene «PK»: el atributo que identifica a cada instancia se marca con
+ * la propiedad {id}. Es privado, como lo escribe la exportación a Enterprise
+ * Architect. Se lee igual que un atributo pero en gris y sin doble clic,
+ * porque no hay nada que cambiarle: no está en el modelo, la pone la
+ * herramienta en toda entidad, y es lo que evita las claves primarias
+ * escritas a mano que después impedían generar la base de datos.
  */
 function PrimaryKeyLine() {
   return (
     <div
-      title="Clave primaria de la tabla. La pone la herramienta y no se edita."
+      title="Clave primaria de la tabla ({id} en UML). La pone la herramienta y no se edita."
       className="flex items-baseline gap-1.5 px-1 py-[1px] font-mono text-[11.5px] leading-[1.45]"
     >
-      <span className="flex w-[18px] shrink-0 justify-end">
-        <span className="rounded-[2px] bg-signal-100 px-1 text-[9px] font-bold text-signal-700">
-          PK
-        </span>
-      </span>
+      <span className="w-[18px] shrink-0" />
       <span className="min-w-0 flex-1 truncate text-ink-500">
+        <span className="text-ink-400">{visibilitySymbol('private')} </span>
         {PRIMARY_KEY.name}
         <span className="text-ink-400">: </span>
         {PRIMARY_KEY.dataType}
+        <span className="text-ink-400"> {'{id}'}</span>
       </span>
     </div>
   )
@@ -346,7 +346,7 @@ function AttributeLine({
   /*
    * Un atributo llamado «id» sólo puede venir de un diagrama guardado antes de
    * que la clave primaria la pusiera la herramienta. Se dibuja tachado, porque
-   * la fila «PK id» de arriba es la que va a ser columna y ésta se omitirá al
+   * la fila «id {id}» de arriba es la que va a ser columna y ésta se omitirá al
    * generar: verlas iguales, las dos en negro, haría creer que la tabla tendrá
    * dos. Se sigue viendo —y se puede borrar desde el panel— en lugar de
    * esconderla, que sería hacer desaparecer algo que su autor escribió.
