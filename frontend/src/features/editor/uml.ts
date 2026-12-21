@@ -407,7 +407,7 @@ export const LIMITS = {
 const MAX_AUTO_CLASS_WIDTH = 340
 /** Ancho de un carácter de la fuente monoespaciada de 11,5 px. */
 const MONO_CHAR_WIDTH = 7
-/** Lo que ocupa una línea además del texto: márgenes y la columna «PK»/«U». */
+/** Lo que ocupa una línea además del texto: márgenes y la columna de la marca «U». */
 const LINE_CHROME = 52
 
 /**
