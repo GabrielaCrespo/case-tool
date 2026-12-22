@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ZipArchive } from 'archiver';
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
@@ -12,6 +12,7 @@ import { validateDiagram } from '../diagrams/diagram-validator.js';
 import type { FullDiagramResponse } from '../diagrams/diagrams.service.js';
 import { DiagramsService } from '../diagrams/diagrams.service.js';
 import { db } from '../prisma/db.js';
+import { PushService } from '../push/push.service.js';
 
 /**
  * CU07 — Generar Backend y CU08 — Descargar Backend.
@@ -107,7 +108,11 @@ export class CodegenService {
   /** Compilar con Maven la primera vez descarga medio Spring Boot. */
   private readonly timeout = Number(process.env.GENERATOR_TIMEOUT_MS ?? 600_000);
 
-  constructor(private readonly diagramsService: DiagramsService) {}
+  constructor(
+    private readonly diagramsService: DiagramsService,
+    // Para avisar al equipo cuando termina. Opcional: sin él, todo sigue igual.
+    @Optional() private readonly push?: PushService,
+  ) {}
 
   // ------------------------------------------------------------------- CU07
 
@@ -232,6 +237,7 @@ export class CodegenService {
       });
 
       await this.removeOlderArtifacts(diagramId, jobId);
+      this.announce(diagram, true);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(`Falló la generación del backend del diagrama ${diagramId}: ${message}`);
@@ -243,7 +249,20 @@ export class CodegenService {
         errorMessage: message,
         completedAt: new Date().toISOString(),
       }).catch(() => undefined);
+      this.announce(diagram, false);
     }
+  }
+
+  /** Avisa por push a todo el equipo de que la generación terminó. */
+  private announce(diagram: FullDiagramResponse, ok: boolean): void {
+    void this.push?.notifyProject(diagram.project_id, {
+      title: ok ? 'Backend generado' : 'Falló la generación del backend',
+      body: ok
+        ? `El backend de «${diagram.name}» ya está listo para descargar.`
+        : `No se pudo generar el backend de «${diagram.name}». Abrí el diagrama para ver el detalle.`,
+      url: `/diagramas/${diagram.id}`,
+      tag: `codegen-${diagram.id}`,
+    });
   }
 
   // ------------------------------------------------- que además arranque

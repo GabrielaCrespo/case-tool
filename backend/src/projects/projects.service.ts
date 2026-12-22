@@ -4,12 +4,14 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Scalars } from '@prisma/orm-postgres/family-contract/types';
 import type { Varchar } from '@prisma/orm-postgres/target/codec-types';
 import type { Models } from '../prisma/contract.d';
 import { db } from '../prisma/db.js';
+import { PushService } from '../push/push.service.js';
 
 /** projects.name está declarado como VARCHAR(150) en PostgreSQL. */
 const NAME_MAX_LENGTH = 150;
@@ -52,6 +54,9 @@ export interface ProjectInput {
 
 @Injectable()
 export class ProjectsService {
+  /** Para avisar al invitado. Opcional: sin él, invitar funciona igual. */
+  constructor(@Optional() private readonly push?: PushService) {}
+
   /**
    * CU01 — Crear proyecto.
    * El propietario nunca llega desde el cuerpo de la petición: es el usuario
@@ -267,6 +272,14 @@ export class ProjectsService {
     const member = await db.orm.public.ProjectMembers.create({
       projectId,
       userId: invited.id,
+    });
+
+    // Sin await: el aviso no puede retrasar ni hacer fallar la invitación.
+    void this.push?.notifyUsers([invited.id], {
+      title: 'Te compartieron un proyecto',
+      body: `Ahora colaborás en «${project.name}».`,
+      url: `/proyectos/${projectId}`,
+      tag: `project-${projectId}`,
     });
 
     return {

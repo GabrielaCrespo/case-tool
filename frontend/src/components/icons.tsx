@@ -220,3 +220,17 @@ export const CloudIcon = (p: IconProps) => (
     <path d="M12 15.5v-5M9.8 12.2L12 10l2.2 2.2" />
   </Icon>
 )
+
+/** Notificaciones push activadas. */
+export const BellIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6 16V11a6 6 0 1112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" />
+  </Icon>
+)
+
+/** Notificaciones push desactivadas o bloqueadas. */
+export const BellOffIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6 16V11a6 6 0 0110.2-4.3M18 11v5l1.5 2H8M4.5 18H6M10 20.5a2 2 0 004 0M4 4l16 16" />
+  </Icon>
+)

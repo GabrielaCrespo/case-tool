@@ -70,6 +70,13 @@ export const membersApi = {
     api.delete(`/projects/${projectId}/members/${userId}`),
 }
 
+/** Notificaciones push: este navegador se suscribe a los avisos del equipo. */
+export const pushApi = {
+  publicKey: () => api.get<{ public_key: string }>('/push/public-key'),
+  subscribe: (subscription: PushSubscriptionJSON) => api.post<void>('/push/subscribe', subscription),
+  unsubscribe: (endpoint: string) => api.post<void>('/push/unsubscribe', { endpoint }),
+}
+
 /** CU02 — Diseñar Diagrama de Clases UML. */
 export const diagramsApi = {
   listByProject: (projectId: string) => api.get<Diagram[]>(`/projects/${projectId}/diagrams`),
