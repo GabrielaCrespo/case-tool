@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { authApi } from '../api/endpoints'
 import { clearSession, readToken, readUser, writeSession } from '../api/session'
 import type { User } from '../api/types'
+import { forgetPushForLogout } from '../lib/push'
 
 interface AuthState {
   user: User | null
@@ -33,8 +34,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout() {
-    clearSession()
-    set({ user: null, token: null, checking: false })
+    const finish = () => {
+      clearSession()
+      set({ user: null, token: null, checking: false })
+    }
+    // Antes de borrar el token, que este navegador deje de recibir los avisos
+    // de esta cuenta. Como mucho se espera un segundo y medio.
+    void Promise.race([forgetPushForLogout(), new Promise((resolve) => setTimeout(resolve, 1500))]).finally(
+      finish,
+    )
   },
 
   async restore() {

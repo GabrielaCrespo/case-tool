@@ -3,6 +3,7 @@ import { initials } from '../lib/format'
 import { useAuthStore } from '../store/auth'
 import { LogoutIcon, SparkIcon } from './icons'
 import { Logo } from './Logo'
+import { NotificationBell } from './NotificationBell'
 import { IconButton } from './ui/Button'
 
 /** Barra superior de las pantallas de trabajo. El editor tiene la suya. */
@@ -17,6 +18,7 @@ export function AppHeader() {
       </Link>
 
       <div className="flex items-center gap-3">
+        <NotificationBell />
         {/* CU11 — Sólo quien puede configurar el servicio de IA ve el acceso. */}
         {user?.is_admin && (
           <Link

@@ -10,6 +10,7 @@ import {
   UsersIcon,
 } from '../../components/icons'
 import { Logo } from '../../components/Logo'
+import { NotificationBell } from '../../components/NotificationBell'
 import { cn } from '../../lib/cn'
 import { useChatStore } from '../../store/chat'
 import { useDiagramStore } from '../../store/diagram'
@@ -118,6 +119,7 @@ export function EditorTopBar({ projectId }: { projectId: string | null }) {
           <UsersIcon className="size-4" />
           <span className="hidden lg:inline">Invitar</span>
         </button>
+        <NotificationBell compact />
       </div>
 
       <ShareDialog projectId={projectId} open={sharing} onClose={() => setSharing(false)} />

@@ -8,6 +8,7 @@ import { EditorPage } from './features/editor/EditorPage'
 import { LoginPage } from './features/auth/LoginPage'
 import { RegisterPage } from './features/auth/RegisterPage'
 import { ProjectsPage } from './features/projects/ProjectsPage'
+import { syncPush } from './lib/push'
 import { handleSessionExpired, useAuthStore } from './store/auth'
 import type { ReactNode } from 'react'
 
@@ -18,6 +19,13 @@ export default function App() {
   useEffect(() => {
     void restore()
   }, [restore])
+
+  // Notificaciones push: si este navegador ya tenía permiso, se vuelve a
+  // registrar a nombre de quien acaba de entrar. Nunca pregunta nada.
+  const userId = useAuthStore((state) => state.user?.id)
+  useEffect(() => {
+    if (userId) void syncPush()
+  }, [userId])
 
   // Cualquier 401 posterior cierra la sesión desde el cliente HTTP.
   useEffect(() => {

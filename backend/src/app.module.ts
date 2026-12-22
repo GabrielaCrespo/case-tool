@@ -10,11 +10,13 @@ import { RealtimeStateModule } from './collaboration/realtime-state.module.js';
 import { DeploymentsModule } from './deployments/deployments.module.js';
 import { DiagramsModule } from './diagrams/diagrams.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
+import { PushModule } from './push/push.module.js';
 import { XmiModule } from './xmi/xmi.module.js';
 
 @Module({
   imports: [
     RealtimeStateModule,
+    PushModule,
     AuthModule,
     ProjectsModule,
     DiagramsModule,
